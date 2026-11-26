@@ -48,21 +48,15 @@ public static class GstSaleReviewEndpoints
     {
         await DatabaseSchemaRepairService.RepairGstTaxStorageAsync(db, loggerFactory.CreateLogger("GstTaxStorageRepair"), cancellationToken);
 
-        var today = DateTime.Today;
-        var from = (fromDate ?? today.AddDays(-30)).Date;
-        var to = (toDate ?? today).Date;
-        if (to < from)
-        {
-            (from, to) = (to, from);
-        }
+        var (from, toExclusive) = GstLineMath.DateRange(fromDate, toDate, DateTime.Today);
+        var to = toExclusive.AddDays(-1);
 
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 10, 500);
-        var inclusiveTo = to.AddDays(1);
         var term = search?.Trim();
 
         var invoiceQuery = WorkspaceScope.ApplyTo(db.SalesInvoices.AsNoTracking().Where(i => !i.Deleted), context)
-            .Where(i => i.OnDate >= from && i.OnDate < inclusiveTo && i.InvoiceStatus != InvoiceStatus.Cancelled);
+            .Where(i => i.OnDate >= from && i.OnDate < toExclusive && i.InvoiceStatus != InvoiceStatus.Cancelled);
 
         if (storeId.HasValue && storeId.Value != Guid.Empty)
         {
@@ -94,15 +88,23 @@ public static class GstSaleReviewEndpoints
 
         if (invoices.Count == 0)
         {
-            return new GstSaleReviewResponseDto(from, to, storeId, term, page, pageSize, 0, EmptySummary(), Array.Empty<GstSaleReviewInvoiceDto>(), Array.Empty<GstSaleReviewLineDto>());
+            return new GstSaleReviewResponseDto(from, to, storeId, term, page, pageSize, 0, EmptySummary(), Array.Empty<GstSaleReviewInvoiceDto>(), Array.Empty<GstSaleReviewLineDto>(), 0);
         }
 
         var invoiceIds = invoices.Select(i => i.Id).ToHashSet();
         var invoiceMap = invoices.ToDictionary(i => i.Id);
 
-        var items = await db.InvoiceItems.AsNoTracking()
+        // Newest invoices first, and never part of an invoice: its totals would otherwise look wrong.
+        var lineCounts = await db.InvoiceItems.AsNoTracking()
             .Where(l => invoiceIds.Contains(l.InvoiceId))
-            .Take(MaxLinesPerRequest)
+            .GroupBy(l => l.InvoiceId)
+            .Select(g => new { InvoiceId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(g => g.InvoiceId, g => g.Count, cancellationToken);
+        var checkedIds = GstLineMath.TakeWholeInvoices(invoices.Select(i => ((Guid)i.Id, lineCounts.GetValueOrDefault(i.Id))), MaxLinesPerRequest).ToHashSet();
+        var invoicesNotChecked = invoices.Count - checkedIds.Count;
+
+        var items = await db.InvoiceItems.AsNoTracking()
+            .Where(l => checkedIds.Contains(l.InvoiceId))
             .ToListAsync(cancellationToken);
 
         var categoryIds = items.Where(l => l.ProductCategoryId.HasValue).Select(l => l.ProductCategoryId!.Value).Distinct().ToArray();
@@ -125,10 +127,13 @@ public static class GstSaleReviewEndpoints
             }
 
             var categoryName = item.ProductCategoryId.HasValue ? categoryNames.GetValueOrDefault(item.ProductCategoryId.Value) : null;
-            var basicAfterDiscount = item.MRP - item.DiscountAmount;
-            var resolved = await rateResolver.ResolveAsync(
-                new GstRateResolveRequest(item.HSNCode, categoryName, basicAfterDiscount, invoice.OnDate, !invoice.InterState),
-                cancellationToken);
+            // The price slab is judged on one piece's value before tax. A line with no billed quantity has none.
+            var unitValue = GstLineMath.UnitTaxableValue(item.BasePrice, item.BilledQuantity);
+            var resolved = unitValue is null
+                ? new GstRateResolveResult(false, 0m, 0m, 0m, 0m, 0m, null, null, [])
+                : await rateResolver.ResolveAsync(
+                    new GstRateResolveRequest(item.HSNCode, categoryName, unitValue.Value, invoice.OnDate, !invoice.InterState),
+                    cancellationToken);
 
             string status;
             if (!resolved.Success)
@@ -144,7 +149,7 @@ public static class GstSaleReviewEndpoints
                 status = "Rate Mismatch";
             }
 
-            var resolvedTaxAmount = resolved.Success ? Math.Round(item.TaxableAmount * (resolved.TaxRate / 100m), 2) : item.TaxAmount;
+            var resolvedTaxAmount = resolved.Success ? GstLineMath.ExpectedTax(item.BasePrice, resolved.TaxRate) : item.TaxAmount;
             var isGarmentThreshold = resolved.Success
                 && string.Equals(categoryName, "Garments", StringComparison.OrdinalIgnoreCase)
                 && resolved.Source == "Rate Master";
@@ -164,7 +169,7 @@ public static class GstSaleReviewEndpoints
                 item.BilledQuantity,
                 item.MRP,
                 item.DiscountAmount,
-                item.TaxableAmount,
+                item.BasePrice,
                 item.TaxPercentage,
                 resolved.Success ? resolved.TaxRate : item.TaxPercentage,
                 item.TaxAmount,
@@ -238,7 +243,7 @@ public static class GstSaleReviewEndpoints
             lines.Sum(l => l.ResolvedTaxAmount),
             lines.Sum(l => l.TaxDifferenceAmount));
 
-        return new GstSaleReviewResponseDto(from, to, storeId, term, page, pageSize, totalLines, summary, invoiceSummaries, pagedLines);
+        return new GstSaleReviewResponseDto(from, to, storeId, term, page, pageSize, totalLines, summary, invoiceSummaries, pagedLines, invoicesNotChecked);
     }
 
     private static GstSaleReviewSummaryDto EmptySummary() => new(0, 0, 0, 0, 0, 0, 0, 0, 0);

@@ -18,6 +18,7 @@
     </div>
 
     <UAlert v-if="error" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :description="error" />
+    <UAlert v-if="report?.invoicesNotChecked" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :description="`The oldest ${report.invoicesNotChecked} invoice(s) in this range were not checked because of the line limit. Narrow the date range to check them.`" />
 
     <section class="garmetix-section-card">
       <h3 class="garmetix-panel-title mb-3">Filters</h3>
@@ -205,6 +206,7 @@ interface ReviewLine {
 
 interface ReviewReport {
   totalLines: number
+  invoicesNotChecked: number
   summary: ApiRecord
   invoices: ReviewInvoice[]
   lines: ReviewLine[]

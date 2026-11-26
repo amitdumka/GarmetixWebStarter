@@ -262,6 +262,8 @@ public static class GstHsnEndpoints
         var errors = new List<string>();
         int rowsRead = 0, created = 0, updated = 0, skipped = 0;
         var lineNumber = 1;
+        // Rows are saved together at the end, so a database lookup cannot see a code added earlier in this file.
+        var codesInFile = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         while (true)
         {
@@ -290,6 +292,13 @@ public static class GstHsnEndpoints
             {
                 skipped++;
                 errors.Add($"Line {lineNumber}: missing HsnCode.");
+                continue;
+            }
+
+            if (!codesInFile.TryAdd(hsnCode, lineNumber))
+            {
+                skipped++;
+                errors.Add($"Line {lineNumber}: HsnCode '{hsnCode}' already appears on line {codesInFile[hsnCode]}; this row was skipped.");
                 continue;
             }
 

@@ -90,7 +90,7 @@ public static class GstAuditEndpoints
     {
         await EnsureStorageAsync(db, loggerFactory, cancellationToken);
 
-        var query = WorkspaceScope.ApplyTo(db.GstAuditFindings.AsNoTracking().Where(f => !f.Deleted), context);
+        var query = GstFindingScope.VisibleTo(db, context).AsNoTracking();
         if (!string.IsNullOrWhiteSpace(status))
         {
             query = query.Where(f => f.Status == status);
@@ -131,7 +131,8 @@ public static class GstAuditEndpoints
     {
         await EnsureStorageAsync(db, loggerFactory, cancellationToken);
 
-        var finding = await db.GstAuditFindings.FirstOrDefaultAsync(f => f.Id == id, cancellationToken);
+        // Scoped on purpose: a finding outside the caller's company/store answers "not found".
+        var finding = await GstFindingScope.VisibleTo(db, context).FirstOrDefaultAsync(f => f.Id == id, cancellationToken);
         if (finding is null)
         {
             return Results.NotFound(new { message = "Finding not found." });

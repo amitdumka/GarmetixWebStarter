@@ -273,7 +273,8 @@ public sealed record GstSaleReviewResponseDto(
     int TotalLines,
     GstSaleReviewSummaryDto Summary,
     IReadOnlyList<GstSaleReviewInvoiceDto> Invoices,
-    IReadOnlyList<GstSaleReviewLineDto> Lines);
+    IReadOnlyList<GstSaleReviewLineDto> Lines,
+    int InvoicesNotChecked);
 
 public sealed record GstSaleReviewSummaryDto(
     int InvoiceCount,
@@ -339,7 +340,8 @@ public sealed record GstPurchaseReviewResponseDto(
     int TotalLines,
     GstPurchaseReviewSummaryDto Summary,
     IReadOnlyList<GstPurchaseReviewInvoiceDto> Invoices,
-    IReadOnlyList<GstPurchaseReviewLineDto> Lines);
+    IReadOnlyList<GstPurchaseReviewLineDto> Lines,
+    int InvoicesNotChecked);
 
 public sealed record GstPurchaseReviewSummaryDto(
     int InvoiceCount,

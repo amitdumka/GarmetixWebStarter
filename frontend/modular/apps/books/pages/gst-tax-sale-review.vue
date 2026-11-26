@@ -162,6 +162,8 @@
         </div>
       </div>
 
+      <UAlert v-if="rateReport?.invoicesNotChecked" class="mt-4" color="warning" variant="subtle" icon="i-lucide-triangle-alert" :description="`The oldest ${rateReport.invoicesNotChecked} invoice(s) in this range were not checked here because of the line limit. Narrow the date range to check them.`" />
+
       <div v-if="rateReport" class="mt-4 overflow-x-auto rounded-lg border border-default">
         <table class="w-full min-w-[900px] text-left text-sm">
           <thead class="bg-muted/30 text-xs uppercase text-muted">
@@ -325,6 +327,7 @@ interface RateLine {
 
 interface RateReport {
   totalLines: number
+  invoicesNotChecked: number
   summary: ApiRecord
   invoices: RateInvoice[]
   lines: RateLine[]

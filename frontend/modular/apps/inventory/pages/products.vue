@@ -219,14 +219,21 @@ async function resolveGstRate() {
   resolvedRateMatchId.value = null
   try {
     const categoryName = categories.value.find(c => String(c.id) === form.productCategoryId)?.name
-    const result = await post<RateResolveResult>('gst/rates/resolve', {
+    // Price slabs are judged on the price before tax, and MRP includes tax. The product master has no discount,
+    // so the price before tax is MRP with the tax of the selected slab taken out.
+    const resolveAt = (taxPercentage: number) => post<RateResolveResult>('gst/rates/resolve', {
       hsnCode: form.hsnCode || null,
       productCategory: categoryName ? String(categoryName) : null,
-      // No invoice-line discount context exists in the product master, so MRP is used as the closest available proxy for "basic rate after discount".
-      basicRateAfterDiscount: form.mrp || 0,
+      basicRateAfterDiscount: Math.round(((form.mrp || 0) / (1 + taxPercentage / 100)) * 100) / 100,
       invoiceDate: new Date().toISOString().slice(0, 10),
       isIntraState: true
     })
+    const selectedSlab = taxes.value.find(t => readText(t, ['id'], '') === form.taxId)
+    let result = await resolveAt(selectedSlab ? readNumber(selectedSlab, ['rate']) : 0)
+    if (!selectedSlab && result.success) {
+      // No slab chosen yet: take the tax of the first answer out of MRP and ask again.
+      result = await resolveAt(result.taxRate)
+    }
 
     if (!result.success) {
       resolvedRateMessage.value = result.warnings[0] || 'No matching GST rate rule found.'

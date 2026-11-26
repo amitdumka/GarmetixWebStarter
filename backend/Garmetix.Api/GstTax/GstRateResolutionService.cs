@@ -1,3 +1,4 @@
+using Garmetix.Core.Models.GstTax;
 using Garmetix.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -12,14 +13,20 @@ namespace Garmetix.Api.GstTax;
 /// </summary>
 public sealed class GstRateResolutionService(GarmetixDbContext db)
 {
+    // The service is request-scoped; audits, reviews and the dashboard resolve thousands of lines in one request,
+    // so the (small) rule table and each HSN lookup are read once per request instead of once per line.
+    private List<GstTaxRateRule>? _activeRules;
+    private readonly Dictionary<string, GstHsnMaster?> _hsnCache = new(StringComparer.OrdinalIgnoreCase);
+
     public async Task<GstRateResolveResult> ResolveAsync(GstRateResolveRequest request, CancellationToken cancellationToken)
     {
         var warnings = new List<string>();
         var invoiceDate = request.InvoiceDate == default ? DateTime.UtcNow.Date : request.InvoiceDate.Date;
 
-        var activeRules = await db.GstTaxRateRules.AsNoTracking()
-            .Where(r => r.IsActive && r.EffectiveFrom <= invoiceDate && (r.EffectiveTo == null || r.EffectiveTo >= invoiceDate))
-            .ToListAsync(cancellationToken);
+        _activeRules ??= await db.GstTaxRateRules.AsNoTracking().Where(r => r.IsActive).ToListAsync(cancellationToken);
+        var activeRules = _activeRules
+            .Where(r => r.EffectiveFrom.Date <= invoiceDate && (r.EffectiveTo == null || r.EffectiveTo.Value.Date >= invoiceDate))
+            .ToList();
 
         var hsnCode = string.IsNullOrWhiteSpace(request.HsnCode) ? null : request.HsnCode.Trim();
         var category = string.IsNullOrWhiteSpace(request.ProductCategory) ? null : request.ProductCategory.Trim();
@@ -54,7 +61,16 @@ public sealed class GstRateResolutionService(GarmetixDbContext db)
 
         if (hsnCode is not null)
         {
-            var hsn = await db.GstHsnMasters.AsNoTracking().FirstOrDefaultAsync(h => h.HsnCode == hsnCode, cancellationToken);
+            if (!_hsnCache.TryGetValue(hsnCode, out var hsn))
+            {
+                hsn = await db.GstHsnMasters.AsNoTracking()
+                    .Where(h => h.HsnCode == hsnCode)
+                    .OrderByDescending(h => h.IsActive)
+                    .ThenByDescending(h => h.UpdatedAt)
+                    .FirstOrDefaultAsync(cancellationToken);
+                _hsnCache[hsnCode] = hsn;
+            }
+
             if (hsn?.DefaultGstRate is { } defaultRate)
             {
                 warnings.Add("No specific rate rule matched for this HSN/category/price combination - falling back to the HSN master's default GST rate.");
