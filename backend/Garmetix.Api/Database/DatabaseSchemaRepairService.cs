@@ -3283,11 +3283,30 @@ public static async Task RepairSharedInvoiceItemForeignKeyAsync(GarmetixDbContex
             """, cancellationToken);
     }
 
+public static async Task RepairVendorPaymentSalesInvoiceForeignKeyAsync(GarmetixDbContext db, ILogger logger, CancellationToken cancellationToken = default)
+    {
+        // VendorPayments.InvoiceId is not a sales invoice reference (purchases link through PurchaseInvoiceId),
+        // so the old foreign key to SalesInvoices rejected every payment against a purchase and every advance.
+        await db.Database.ExecuteSqlRawAsync("""
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT 1 FROM pg_constraint
+                    WHERE conrelid = to_regclass('"VendorPayments"')
+                      AND conname = 'FK_VendorPayments_SalesInvoices_InvoiceId'
+                ) THEN
+                    ALTER TABLE "VendorPayments" DROP CONSTRAINT "FK_VendorPayments_SalesInvoices_InvoiceId";
+                END IF;
+            END $$;
+            """, cancellationToken);
+    }
+
 public static async Task RepairKnownSchemaDriftAsync(GarmetixDbContext db, ILogger logger, CancellationToken cancellationToken = default)
     {
         try
         {
             await RepairSharedInvoiceItemForeignKeyAsync(db, logger, cancellationToken);
+            await RepairVendorPaymentSalesInvoiceForeignKeyAsync(db, logger, cancellationToken);
             await RepairGstReturnStorageAsync(db, logger, cancellationToken);
             await RepairGstTaxStorageAsync(db, logger, cancellationToken);
             await RepairStockAuditStorageAsync(db, logger, cancellationToken);

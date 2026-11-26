@@ -8990,12 +8990,6 @@ namespace Garmetix.Infrastructure.Data.Migrations
 
             modelBuilder.Entity("Garmetix.Core.Models.Inventory.VendorPayment", b =>
                 {
-                    b.HasOne("Garmetix.Core.Models.Inventory.Invoice", "Invoice")
-                        .WithMany()
-                        .HasForeignKey("InvoiceId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
                     b.HasOne("Garmetix.Core.Models.Inventory.PurchaseInvoice", "PurchaseInvoice")
                         .WithMany()
                         .HasForeignKey("PurchaseInvoiceId");
@@ -9005,8 +8999,6 @@ namespace Garmetix.Infrastructure.Data.Migrations
                         .HasForeignKey("VendorId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
-
-                    b.Navigation("Invoice");
 
                     b.Navigation("PurchaseInvoice");
 

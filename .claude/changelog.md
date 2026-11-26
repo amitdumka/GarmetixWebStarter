@@ -4,6 +4,14 @@ Append-only. Newest entry on top. Format: date, session summary, files touched, 
 
 ---
 
+## 2026-11-26 - Fix: VendorPayments had a foreign key to SalesInvoices; repair after restore
+
+**Type**: backend bug fix (schema mapping). No deploy, no version bump.
+
+**What happened**: `VendorPayments.InvoiceId` carried a required foreign key to `SalesInvoices`, so a payment against a purchase or an advance was rejected (reproduced with a direct insert; no endpoint writes the table). Removed the `VendorPayment.Invoice` navigation, added an idempotent repair and a migration, and made database restore run the schema repair so an older dump cannot bring the removed constraints back. Schema tests renamed to `InvoiceForeignKeySchemaTests.cs`.
+
+---
+
 ## 2026-11-26 - Fix: shared InvoiceItems table had a foreign key to SalesInvoices
 
 **Type**: backend bug fix (schema mapping). No deploy, no version bump.

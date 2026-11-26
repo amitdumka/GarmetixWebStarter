@@ -525,6 +525,7 @@ public sealed class GarmetixDbContext(DbContextOptions<GarmetixDbContext> option
         modelBuilder.Entity<EdcSettlementBatch>().HasIndex(batch => new { batch.CompanyId, batch.StoreId, batch.PosMachineAccountId, batch.SettlementDate });
         modelBuilder.Entity<CardPayment>().HasIndex(payment => new { payment.CompanyId, payment.StoreId, payment.InvoiceId, payment.OnDate });
         modelBuilder.Entity<VendorPayment>().HasIndex(payment => new { payment.CompanyId, payment.VendorId, payment.OnDate });
+        modelBuilder.Entity<VendorPayment>().HasIndex(payment => payment.InvoiceId);
         modelBuilder.Entity<CommercialNote>().HasIndex(note => new { note.CompanyId, note.StoreId, note.NoteNumber }).IsUnique(false);
         modelBuilder.Entity<CommercialNote>().HasIndex(note => new { note.CompanyId, note.PartyType, note.PartyName });
         modelBuilder.Entity<CommercialNoteItem>().HasIndex(item => item.CommercialNoteId);

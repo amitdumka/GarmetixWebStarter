@@ -3,6 +3,8 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Garmetix.Api.AppInfo;
+using Garmetix.Api.Database;
+using Garmetix.Infrastructure.Data;
 using Microsoft.Extensions.Options;
 using Npgsql;
 
@@ -117,6 +119,7 @@ public sealed class DatabaseBackupService(
     IConfiguration configuration,
     IOptions<BackupOptions> options,
     GoogleDriveBackupService googleDriveBackupService,
+    IServiceScopeFactory scopeFactory,
     ILogger<DatabaseBackupService> logger)
 {
     private readonly BackupOptions options = options.Value;
@@ -375,6 +378,14 @@ public sealed class DatabaseBackupService(
             {
                 throw new InvalidOperationException(
                     $"Database restore failed. A safety backup was kept as {safetyBackup.FileName}. {LastUsefulLine(result.Error)}");
+            }
+
+            // A dump brings back the schema it was taken with, including constraints the startup repair removes,
+            // so repair now rather than at the next restart. The restore is committed: do not cancel this.
+            await using (var scope = scopeFactory.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<GarmetixDbContext>();
+                await DatabaseSchemaRepairService.RepairKnownSchemaDriftAsync(db, logger, CancellationToken.None);
             }
 
             logger.LogWarning(
