@@ -3264,10 +3264,30 @@ public static async Task RepairStockAuditStorageAsync(GarmetixDbContext db, ILog
         logger.LogInformation("Stock Audit storage repair check completed.");
     }
 
-    public static async Task RepairKnownSchemaDriftAsync(GarmetixDbContext db, ILogger logger, CancellationToken cancellationToken = default)
+public static async Task RepairSharedInvoiceItemForeignKeyAsync(GarmetixDbContext db, ILogger logger, CancellationToken cancellationToken = default)
+    {
+        // InvoiceItems holds both sale and purchase lines (TPH), so InvoiceId cannot reference SalesInvoices
+        // alone. Schemas created from the earlier model or from InitialCreate carry that foreign key, which
+        // rejects every purchase line with 23503. The catalog check avoids locking the table once it is gone.
+        await db.Database.ExecuteSqlRawAsync("""
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT 1 FROM pg_constraint
+                    WHERE conrelid = to_regclass('"InvoiceItems"')
+                      AND conname = 'FK_InvoiceItems_SalesInvoices_InvoiceId'
+                ) THEN
+                    ALTER TABLE "InvoiceItems" DROP CONSTRAINT "FK_InvoiceItems_SalesInvoices_InvoiceId";
+                END IF;
+            END $$;
+            """, cancellationToken);
+    }
+
+public static async Task RepairKnownSchemaDriftAsync(GarmetixDbContext db, ILogger logger, CancellationToken cancellationToken = default)
     {
         try
         {
+            await RepairSharedInvoiceItemForeignKeyAsync(db, logger, cancellationToken);
             await RepairGstReturnStorageAsync(db, logger, cancellationToken);
             await RepairGstTaxStorageAsync(db, logger, cancellationToken);
             await RepairStockAuditStorageAsync(db, logger, cancellationToken);

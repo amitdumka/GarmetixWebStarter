@@ -1,5 +1,15 @@
 Note: All Claude work and instruction log here. Full detail lives in `.claude/` (profile, environment, standing instructions, learnings, roadmap, todo, changelog) - this file is the short pointer/summary for Codex.
 
+## 2026-11-26 - Fix: Purchase Inward failed with 23503 on a freshly created database
+
+Backend only. Not deployed; production was not touched. No version bump.
+
+- **Cause**: `InvoiceItems` is one table for both `InvoiceItem` (sales) and `PurchaseInvoiceItem` (TPH). The `Invoice.InvoiceItems` / `InvoiceItem.Invoice` navigations made EF add `FK_InvoiceItems_SalesInvoices_InvoiceId` by convention, so any purchase line (whose `InvoiceId` is a `PurchaseInvoices` id) was rejected. Both `EnsureCreated` (FreshBaseline) and `InitialCreate` (Migrate) created it. `PurchaseInvoiceItem`'s `new Invoice` property was never mapped, so it did not override anything.
+- **Fix**: both navigations are now unmapped in `GarmetixDbContext` (**do not re-map them**), with the `InvoiceId` index declared explicitly. `Invoice.InvoiceItems` stays as a plain CLR collection; the one `.Include` of it (Sale Review apply) now loads the lines with a tracked query. The database no longer cascades invoice deletes to lines; the sale hard delete already removed them itself.
+- **Existing databases**: `RepairSharedInvoiceItemForeignKeyAsync` drops the constraint at startup (idempotent, runs first). Migration `20261126090000_DropInvoiceItemsSalesInvoiceForeignKey` does the same in Migrate mode. `InitialCreate` was left as it was.
+- **Verified** on a throwaway Postgres 18 container: reproduced the 500 with the old code; with the fix, Purchase Inward and a POS sale both return 201 on a fresh FreshBaseline database, a fresh Migrate database and the previously broken one. Sale Review apply, cancel and hard delete also checked. Backend tests: 88 passed with `GARMETIX_TEST_POSTGRES` set, none skipped.
+- **Not fixed (noticed)**: `VendorPayments` has a similar `FK_VendorPayments_SalesInvoices_InvoiceId` (no endpoint writes that table today). The older hand-written migrations lack `[Migration]` attributes, so EF never runs them (the startup repair covers their schema), and the model snapshot is well behind the model.
+
 ## 2026-11-26 - Shared day cash calculation, validation scripts, Refund Credit tested (not deployed)
 
 Day Close and Petty Cash now both use `Accounting/DayCashCalculator.cs` (each keeps its own opening-balance rule). Fixed: saving/editing a Petty Cash sheet ignored cash salary, on the server and in the page's Calculated cash. Fixed: Petty Cash page crashed on load (dropdown option with an empty value). Zero-value invoices' empty journals are no longer flagged. Stale validation checks replaced with durable ones (56 suite checks and 13 other scripts pass). CRM Refund Credit tested on a throwaway local stack: partial, over-amount refusal, full refund, Day Close and Petty Cash agree, journal balanced. Found, not fixed: on a freshly created database Purchase Inward fails on FK_InvoiceItems_SalesInvoices_InvoiceId; other pages still declare empty-value dropdown options (not individually checked). Nothing deployed.

@@ -8705,12 +8705,6 @@ namespace Garmetix.Infrastructure.Data.Migrations
 
             modelBuilder.Entity("Garmetix.Core.Models.Inventory.InvoiceItem", b =>
                 {
-                    b.HasOne("Garmetix.Core.Models.Inventory.Invoice", "Invoice")
-                        .WithMany("InvoiceItems")
-                        .HasForeignKey("InvoiceId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
                     b.HasOne("Garmetix.Core.Models.Inventory.Product", "Product")
                         .WithMany()
                         .HasForeignKey("ProductId")
@@ -8722,8 +8716,6 @@ namespace Garmetix.Infrastructure.Data.Migrations
                         .HasForeignKey("TaxId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
-
-                    b.Navigation("Invoice");
 
                     b.Navigation("Product");
 
@@ -9126,8 +9118,6 @@ namespace Garmetix.Infrastructure.Data.Migrations
             modelBuilder.Entity("Garmetix.Core.Models.Inventory.Invoice", b =>
                 {
                     b.Navigation("CardPayments");
-
-                    b.Navigation("InvoiceItems");
 
                     b.Navigation("Payments");
                 });

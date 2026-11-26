@@ -4,6 +4,14 @@ Append-only. Newest entry on top. Format: date, session summary, files touched, 
 
 ---
 
+## 2026-11-26 - Fix: shared InvoiceItems table had a foreign key to SalesInvoices
+
+**Type**: backend bug fix (schema mapping). No deploy, no version bump.
+
+**What happened**: `POST /api/purchase/inward` returned 500 (`23503 ... FK_InvoiceItems_SalesInvoices_InvoiceId`) on a fresh database. Cause: TPH `InvoiceItems` table plus an EF-convention FK from the base type to `SalesInvoices`. Files: `GarmetixDbContext.cs`, model snapshot, new migration `20261126090000_...`, `DatabaseSchemaRepairService.cs`, `SaleReviewEndpoints.cs`, new `SharedInvoiceItemSchemaTests.cs`. Full note in `CLAUDE.md`.
+
+---
+
 ## 2026-11-22 - POS / CRM / Books fixes, QR, returns and exchange redesign (v6.9.44 - v6.9.48)
 
 **Type**: bug fixes + small features, all deployed to SRP .127 with a pre-deploy DB backup each time. Full list and open issues are in .claude/todo.md under "Nov 2026 session".

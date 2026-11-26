@@ -468,6 +468,15 @@ public sealed class GarmetixDbContext(DbContextOptions<GarmetixDbContext> option
         modelBuilder.Entity<PurchaseInvoice>().HasIndex(invoice => new { invoice.CompanyId, invoice.StoreId, invoice.OnDate });
         modelBuilder.Entity<PurchaseInvoice>().HasIndex(invoice => new { invoice.CompanyId, invoice.StoreId, invoice.InwardDate });
         modelBuilder.Entity<PurchaseInvoice>().HasIndex(invoice => new { invoice.CompanyId, invoice.StoreId, invoice.VendorId, invoice.OnDate });
+        // InvoiceItems is one table shared by InvoiceItem (sales) and PurchaseInvoiceItem (TPH), so
+        // InvoiceId points at SalesInvoices or PurchaseInvoices depending on the discriminator. No database
+        // foreign key can express that. Mapping Invoice.InvoiceItems lets EF add one to SalesInvoices by
+        // convention, which then rejects every purchase line, so both navigations must stay unmapped.
+        // Load sale lines explicitly with InvoiceItems.Where(item => item.InvoiceId == invoice.Id).
+        modelBuilder.Entity<Invoice>().Ignore(invoice => invoice.InvoiceItems);
+        modelBuilder.Entity<InvoiceItem>().Ignore(item => item.Invoice);
+        modelBuilder.Entity<PurchaseInvoiceItem>().Ignore(item => item.Invoice);
+        modelBuilder.Entity<InvoiceItem>().HasIndex(item => item.InvoiceId);
         modelBuilder.Entity<InvoiceItem>().HasIndex(item => new { item.CompanyId, item.InvoiceId });
         modelBuilder.Entity<NonGstGoodsDocument>().HasIndex(document => new { document.CompanyId, document.StoreId, document.DocumentType, document.OnDate });
         modelBuilder.Entity<NonGstGoodsDocument>().HasIndex(document => new { document.CompanyId, document.DocumentNumber }).IsUnique(false);

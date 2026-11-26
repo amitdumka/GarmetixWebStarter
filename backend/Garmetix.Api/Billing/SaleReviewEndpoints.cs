@@ -278,7 +278,6 @@ public static class SaleReviewEndpoints
         }
 
         var invoice = await WorkspaceScope.ApplyTo(db.SalesInvoices, context)
-            .Include(item => item.InvoiceItems)
             .Include(item => item.Payments)
             .FirstOrDefaultAsync(item => item.Id == request.InvoiceId, cancellationToken);
         if (invoice is null)
@@ -289,6 +288,11 @@ public static class SaleReviewEndpoints
         {
             return Results.Conflict(new { message = "Cancelled invoices cannot be adjusted from Sale Review." });
         }
+
+        // Invoice.InvoiceItems is not an EF navigation (see GarmetixDbContext), so load the tracked lines here.
+        invoice.InvoiceItems = await db.InvoiceItems
+            .Where(item => item.InvoiceId == invoice.Id)
+            .ToListAsync(cancellationToken);
 
         var store = await db.Stores.AsNoTracking()
             .FirstOrDefaultAsync(item => item.Id == invoice.StoreId && item.CompanyId == invoice.CompanyId, cancellationToken);
