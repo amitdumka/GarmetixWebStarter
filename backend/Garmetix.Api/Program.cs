@@ -557,6 +557,7 @@ app.MapGstSaleReviewEndpoints();
 app.MapGstPurchaseReviewEndpoints();
 app.MapGstItcRegisterEndpoints();
 app.MapGstEinvoiceEwaybillEndpoints();
+app.MapGstApiLogEndpoints();
 app.MapSwalekhaEndpoints();
 app.MapSwalekhaAccountsEndpoints();
 app.MapSwalekhaContactsEndpoints();

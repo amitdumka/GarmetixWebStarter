@@ -200,6 +200,16 @@ public sealed class GstinResolutionService(GarmetixDbContext db, GstCredentialPr
 
     private async Task LogAsync(Guid providerId, string providerName, string gstin, bool success, string? error, int durationMs, CancellationToken cancellationToken)
     {
+        // Error text can come from outside this code, so stored credentials are stripped from it before saving.
+        if (error is not null)
+        {
+            var encrypted = await db.GstApiProviderCredentials.AsNoTracking()
+                .Where(c => c.ProviderId == providerId)
+                .Select(c => c.EncryptedValue)
+                .ToListAsync(cancellationToken);
+            error = GstLogRedaction.Redact(error, encrypted.Select(protector.Unprotect));
+        }
+
         db.GstApiCallLogs.Add(new GstApiCallLog
         {
             ProviderId = providerId,

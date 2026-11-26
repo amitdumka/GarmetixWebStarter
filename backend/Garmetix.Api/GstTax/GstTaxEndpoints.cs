@@ -61,6 +61,7 @@ public static class GstTaxEndpoints
     private static async Task<IResult> GetDashboardAsync(
         HttpContext context,
         GarmetixDbContext db,
+        GstRateResolutionService rateResolver,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -69,7 +70,7 @@ public static class GstTaxEndpoints
         var products = WorkspaceScope.ApplyTo(db.Products.AsNoTracking().Where(p => !p.Deleted), context);
         var customers = WorkspaceScope.ApplyTo(db.Customers.AsNoTracking().Where(c => !c.Deleted), context);
         var vendors = WorkspaceScope.ApplyTo(db.Vendors.AsNoTracking().Where(v => !v.Deleted), context);
-        var findings = WorkspaceScope.ApplyTo(db.GstAuditFindings.AsNoTracking().Where(f => !f.Deleted), context);
+        var findings = GstFindingScope.VisibleTo(db, context).AsNoTracking();
 
         var productsMissingHsn = await products.CountAsync(p => p.HSNCode == null || p.HSNCode == "", cancellationToken);
         var productsMissingGstRate = await products.CountAsync(p => p.TaxRate <= 0, cancellationToken);
@@ -114,24 +115,28 @@ public static class GstTaxEndpoints
             .ToListAsync(cancellationToken);
         var ewayBillPending = eligibleEwayInvoiceIds.Count - generatedEwayIds.Count;
 
+        var month = await GstDashboardFigures.LoadAsync(db, rateResolver, context, monthStart, monthEnd, cancellationToken);
+
         var dashboard = new GstDashboardDto(
             GstinVerifiedCount: verifiedCustomers + verifiedVendors,
             InactiveGstinCount: inactiveCustomers + inactiveVendors,
             ProductsMissingHsnCount: productsMissingHsn,
             ProductsMissingGstRateCount: productsMissingGstRate,
             OpenGstAuditFindingsCount: openFindings,
-            SaleGstMismatchCount: 0,
-            PurchaseGstMismatchCount: 0,
-            CurrentMonthTaxableSales: 0m,
-            CurrentMonthOutputGst: 0m,
-            CurrentMonthTaxablePurchases: 0m,
-            CurrentMonthInputGst: 0m,
+            SaleGstMismatchCount: month.SaleMismatchLines,
+            PurchaseGstMismatchCount: month.PurchaseMismatchLines,
+            CurrentMonthTaxableSales: month.TaxableSales,
+            CurrentMonthOutputGst: month.OutputGst,
+            CurrentMonthTaxablePurchases: month.TaxablePurchases,
+            CurrentMonthInputGst: month.InputGst,
             EInvoicePendingCount: einvoicePending,
             EWayBillPendingCount: ewayBillPending,
             ProviderHealth: new GstProviderHealthSummaryDto(totalProviders, enabledProviders, localMaster),
             PendingStageNotes:
             [
-                "Sale/Purchase GST mismatch counts and monthly taxable/output/input GST totals are wired up in a later GST & Taxes stage (Sale/Purchase Review already resolves rate mismatches per-invoice - dashboard-level rollups are not yet aggregated here). E-Invoice/E-Way Bill counts are current-month pending counts (B2B invoices without a Generated IRN; invoices over the Rs 50,000 default e-way bill threshold without a Generated e-way bill) - no live NIC/e-way bill portal integration exists yet, see GST API Setup and the E-Invoice/E-Way Bill pages."
+                "Monthly sales and GST follow GST Returns: sales by Book Date with returns subtracted, purchases by invoice date, cancelled invoices left out. Purchase returns are not subtracted from input GST. Input GST is the tax on purchase invoices, not the eligible credit; see the ITC Register for that.",
+                "Mismatch counts are this month's invoice lines (by invoice date) whose billed rate differs from the Rate Master or HSN default.",
+                "E-Invoice and E-Way Bill counts are this month's pending invoices (B2B without a generated IRN; above Rs 50,000 without an e-way bill). Neither can be generated from here yet."
             ]);
 
         return Results.Ok(dashboard);

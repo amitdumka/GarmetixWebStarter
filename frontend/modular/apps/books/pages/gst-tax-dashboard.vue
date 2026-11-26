@@ -59,6 +59,7 @@
         <UButton icon="i-lucide-truck" color="primary" variant="soft" to="/gst-tax-purchase-review">Purchase GST Review</UButton>
         <UButton icon="i-lucide-scroll-text" color="primary" variant="soft" to="/gst-tax-itc-register">ITC Register</UButton>
         <UButton icon="i-lucide-qr-code" color="primary" variant="soft" to="/gst-tax-einvoice-ewaybill">E-Invoice & E-Way Bill</UButton>
+        <UButton icon="i-lucide-list-checks" color="primary" variant="soft" to="/gst-tax-api-logs">GST API Logs</UButton>
         <UButton icon="i-lucide-file-json-2" color="neutral" variant="soft" to="/gst-returns">GST Returns</UButton>
         <UButton icon="i-lucide-table-properties" color="neutral" variant="soft" to="/gst-reports">GST Reports</UButton>
         <UButton icon="i-lucide-shield-check" color="neutral" variant="soft" to="/accounting-gst-validation">Accounting/GST Validation</UButton>
@@ -71,13 +72,14 @@
       color="neutral"
       variant="subtle"
       icon="i-lucide-info"
-      title="Rolling out in stages"
+      title="How these figures are worked out"
       :description="dashboard.pendingStageNotes.join(' ')"
     />
   </section>
 </template>
 
 <script setup lang="ts">
+import { formatIndianMoney } from '@garmetix/shared-utils'
 import {
   readNumber,
   readText,
@@ -95,7 +97,9 @@ interface GstDashboard {
   openGstAuditFindingsCount: number
   saleGstMismatchCount: number
   purchaseGstMismatchCount: number
+  currentMonthTaxableSales: number
   currentMonthOutputGst: number
+  currentMonthTaxablePurchases: number
   currentMonthInputGst: number
   providerHealth: Record<string, unknown>
   pendingStageNotes: string[]
@@ -114,11 +118,18 @@ const cards = computed(() => {
     { label: 'Products Missing HSN', value: d ? d.productsMissingHsnCount : '-', detail: 'No HSN/SAC code set' },
     { label: 'Products Missing GST Rate', value: d ? d.productsMissingGstRateCount : '-', detail: 'No usable GST rate set' },
     { label: 'Open GST Issues', value: d ? d.openGstAuditFindingsCount : '-', detail: 'Findings from the GST audit engine' },
-    { label: 'Sale GST Mismatch', value: d ? d.saleGstMismatchCount : '-', detail: 'Coming with Sale GST Review' },
-    { label: 'Purchase GST Mismatch', value: d ? d.purchaseGstMismatchCount : '-', detail: 'Coming with Purchase GST Review' },
-    { label: 'This Month Output/Input GST', value: d ? `${d.currentMonthOutputGst} / ${d.currentMonthInputGst}` : '-', detail: 'Coming with GST Returns wiring' }
+    { label: 'Sale GST Mismatch', value: d ? d.saleGstMismatchCount : '-', detail: "This month's sale lines billed at a different rate" },
+    { label: 'Purchase GST Mismatch', value: d ? d.purchaseGstMismatchCount : '-', detail: "This month's purchase lines billed at a different rate" },
+    { label: 'Taxable Sales This Month', value: d ? money(d.currentMonthTaxableSales) : '-', detail: 'By Book Date, net of sale returns' },
+    { label: 'Output GST This Month', value: d ? money(d.currentMonthOutputGst) : '-', detail: 'By Book Date, net of sale returns' },
+    { label: 'Taxable Purchases This Month', value: d ? money(d.currentMonthTaxablePurchases) : '-', detail: 'By invoice date, before purchase returns' },
+    { label: 'Input GST This Month', value: d ? money(d.currentMonthInputGst) : '-', detail: 'Tax on purchases, not the eligible credit' }
   ]
 })
+
+function money(value: number) {
+  return formatIndianMoney(value || 0)
+}
 
 async function refresh() {
   loading.value = true
