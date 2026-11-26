@@ -1133,6 +1133,8 @@ public static async Task RepairAttendanceCoreStorageAsync(GarmetixDbContext db, 
         CREATE INDEX IF NOT EXISTS "IX_AttendancePolicies_CompanyId_StoreId_Active" ON "AttendancePolicies" ("CompanyId", "StoreId", "Active");
         CREATE INDEX IF NOT EXISTS "IX_EmployeeAttendanceShiftRules_CompanyId_StoreId_Active_Priority" ON "EmployeeAttendanceShiftRules" ("CompanyId", "StoreId", "Active", "Priority");
         CREATE INDEX IF NOT EXISTS "IX_EmployeeAttendanceShiftRules_CompanyId_StoreId_EmployeeId_Active" ON "EmployeeAttendanceShiftRules" ("CompanyId", "StoreId", "EmployeeId", "Active");
+        CREATE INDEX IF NOT EXISTS "IX_EmployeeAttendanceShiftRules_AttendanceShiftId" ON "EmployeeAttendanceShiftRules" ("AttendanceShiftId");
+        CREATE INDEX IF NOT EXISTS "IX_EmployeeAttendanceShiftRules_EmployeeId" ON "EmployeeAttendanceShiftRules" ("EmployeeId");
 
         INSERT INTO "AttendanceShifts" ("Id", "CreatedAt", "UpdatedAt", "Synced", "Deleted", "CompanyId", "CreatedBy", "StoreGroupId", "StoreId", "Name", "StartTimeMinutes", "EndTimeMinutes", "GraceMinutes", "LateAfterMinutes", "HalfDayAfterMinutes", "MinimumFullDayMinutes", "MinimumHalfDayMinutes", "OvertimeAfterMinutes", "AutoCheckoutEnabled", "AutoCheckoutTimeMinutes", "WeeklyOffDays", "Active", "AttendanceMode", "ShiftCategory", "HasBreak", "RequiresBreakPunch", "BreakStartMinutes", "BreakEndMinutes", "RequiredSessionsForFullDay", "RequiredSessionsForHalfDay", "CountBreakAsWork")
         SELECT gen_random_uuid(), now(), NULL, false, false, s."CompanyId", 'system-shift-seed', s."StoreGroupId", s."Id", 'Default Store Split Shift 09:00-21:00', 540, 1260, 10, 10, 780, 0, 0, 1260, false, NULL, 'Sunday', true, 'SessionBased', 'StoreDefault', true, true, 780, 870, 2, 1, false
@@ -4736,6 +4738,8 @@ public static async Task RepairKnownSchemaDriftAsync(GarmetixDbContext db, ILogg
                 CREATE INDEX IF NOT EXISTS "IX_PurchaseInvoiceImportLines_CompanyId_ProductId" ON "PurchaseInvoiceImportLines" ("CompanyId", "ProductId");
                 CREATE INDEX IF NOT EXISTS "IX_PurchaseInvoiceImportFiles_CompanyId_BatchId_FileKind" ON "PurchaseInvoiceImportFiles" ("CompanyId", "BatchId", "FileKind");
                 CREATE INDEX IF NOT EXISTS "IX_PurchaseInvoiceImportFiles_Sha256Hash" ON "PurchaseInvoiceImportFiles" ("Sha256Hash");
+                CREATE INDEX IF NOT EXISTS "IX_PurchaseInvoiceImportLines_BatchId" ON "PurchaseInvoiceImportLines" ("BatchId");
+                CREATE INDEX IF NOT EXISTS "IX_PurchaseInvoiceImportFiles_BatchId" ON "PurchaseInvoiceImportFiles" ("BatchId");
                 CREATE INDEX IF NOT EXISTS "IX_PurchaseInvoiceImportVendorProfiles_CompanyId_VendorGstin" ON "PurchaseInvoiceImportVendorProfiles" ("CompanyId", "VendorGstin");
                 CREATE INDEX IF NOT EXISTS "IX_PurchaseInvoiceImportVendorProfiles_CompanyId_VendorId" ON "PurchaseInvoiceImportVendorProfiles" ("CompanyId", "VendorId");
                 """, cancellationToken);

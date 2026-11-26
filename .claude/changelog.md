@@ -4,6 +4,14 @@ Append-only. Newest entry on top. Format: date, session summary, files touched, 
 
 ---
 
+## 2026-11-26 - EF migrations that never ran, and the stale model snapshot
+
+**Type**: backend schema tooling. No deploy, no version bump.
+
+**What happened**: the 9 older hand-written migrations lack `[Migration]` and have never run; the startup repair is what builds post-baseline schema. Kept them inactive (activating them would break startup on databases that already have their columns), regenerated the model snapshot, added 4 missing indexes to the repair, added `MigrationConsistencyTests.cs` and `Migrations/README.md`, and corrected the "migrations apply automatically" claim in `CLAUDE.md` and `todo.md`. Remaining gaps are listed in the `CLAUDE.md` entry.
+
+---
+
 ## 2026-11-26 - Fix: VendorPayments had a foreign key to SalesInvoices; repair after restore
 
 **Type**: backend bug fix (schema mapping). No deploy, no version bump.
