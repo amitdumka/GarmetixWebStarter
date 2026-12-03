@@ -277,12 +277,13 @@ namespace Garmetix.Core.Models.Inventory
         [Display(Name = "UTR Number")] public string? UTRNumber { get; set; }
         [Display(Name = "Cheque Number")] public string? ChequeNumber { get; set; }
         [Display(Name = "Date")] public DateTime OnDate { get; set; }
+        // Legacy column that predates PurchaseInvoiceId. It is not a sales invoice reference, so it deliberately
+        // has no navigation to Invoice: that would make EF add a foreign key to SalesInvoices.
         [Display(Name = "Invoice", AutoGenerateField = false)] public Guid InvoiceId { get; set; }
         [Display(Name = "Purchase Invoice", AutoGenerateField = false)] public Guid? PurchaseInvoiceId { get; set; }
         [Display(Name = "Payment Mode")] public PaymentMode PaymentMode { get; set; } = PaymentMode.Cash;
         [Display(Name = "Bank Account", AutoGenerateField = false)] public Guid? BankAccountId { get; set; }
         [Display(Name = "Reference Number")] public string? ReferenceNumber { get; set; }
-        [Display(Name = "Invoice", AutoGenerateField = false)] public virtual Invoice? Invoice { get; set; }
         [Display(Name = "Purchase Invoice", AutoGenerateField = false)] public virtual PurchaseInvoice? PurchaseInvoice { get; set; }
         [Display(Name = "Vendor", AutoGenerateField = false)] public virtual Vendor? Vendor { get; set; }
     }
