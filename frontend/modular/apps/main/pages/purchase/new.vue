@@ -34,12 +34,11 @@
       </UFormField>
       <UFormField label="Vendor">
         <USelectMenu
-          v-model="header.vendorId"
+          :model-value="toSelectValue(header.vendorId)" @update:model-value="header.vendorId = fromSelectValue($event); onVendorSelected()"
           :items="vendorItems"
           value-key="value"
           searchable
           placeholder="Existing vendor"
-          @update:model-value="onVendorSelected"
         />
       </UFormField>
       <UFormField label="Invoice number (blank = auto)">
@@ -173,7 +172,7 @@
 
 <script setup lang="ts">
 import { getStoredUser } from '@garmetix/shared-auth'
-import { formatIndianMoney } from '@garmetix/shared-utils'
+import { formatIndianMoney, toSelectValue, fromSelectValue, NO_SELECTION } from '@garmetix/shared-utils'
 import { readNumber, readText, toRows, type ApiRecord, useMainApiClient } from '../../utils/main-api'
 
 interface CartItem {
@@ -248,7 +247,7 @@ const cart = ref<CartItem[]>([])
 
 const storeItems = computed(() => stores.value.map(item => ({ label: readText(item, ['name'], 'Store'), value: readText(item, ['id'], '') })))
 const vendorItems = computed(() => [
-  { label: '+ New vendor (type name below)', value: '' },
+  { label: '+ New vendor (type name below)', value: NO_SELECTION },
   ...vendors.value.map(item => ({ label: `${readText(item, ['name'])} (${readText(item, ['gSTIN', 'GSTIN'], 'No GSTIN')})`, value: readText(item, ['id'], '') }))
 ])
 const bankAccountItems = computed(() => bankAccounts.value.map(item => ({ label: readText(item, ['accountName', 'name'], 'Bank account'), value: readText(item, ['id'], '') })))

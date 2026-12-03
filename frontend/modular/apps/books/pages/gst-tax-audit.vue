@@ -22,7 +22,7 @@
     <section class="garmetix-section-card">
       <h3 class="garmetix-panel-title mb-3">Run Audit</h3>
       <div class="grid gap-2 sm:grid-cols-4">
-        <USelect v-model="runForm.moduleArea" :items="moduleAreaItems" />
+        <USelect :model-value="toSelectValue(runForm.moduleArea)" @update:model-value="runForm.moduleArea = fromSelectValue($event)" :items="moduleAreaItems" />
         <UInput v-model="runForm.fromDate" type="date" />
         <UInput v-model="runForm.toDate" type="date" />
         <UButton color="primary" icon="i-lucide-play" :loading="running" @click="runAudit">Run Audit</UButton>
@@ -41,8 +41,8 @@
       <div class="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <h3 class="garmetix-panel-title">Findings</h3>
         <div class="flex flex-wrap gap-2">
-          <USelect v-model="findingFilters.status" :items="statusFilterItems" @update:model-value="loadFindings" />
-          <USelect v-model="findingFilters.severity" :items="severityFilterItems" @update:model-value="loadFindings" />
+          <USelect :model-value="toSelectValue(findingFilters.status)" @update:model-value="findingFilters.status = fromSelectValue($event); loadFindings()" :items="statusFilterItems" />
+          <USelect :model-value="toSelectValue(findingFilters.severity)" @update:model-value="findingFilters.severity = fromSelectValue($event); loadFindings()" :items="severityFilterItems" />
           <UButton size="sm" color="neutral" variant="soft" icon="i-lucide-refresh-cw" :loading="loadingFindings" @click="loadFindings">Refresh</UButton>
         </div>
       </div>
@@ -113,6 +113,7 @@
 </template>
 
 <script setup lang="ts">
+import { toSelectValue, fromSelectValue, NO_SELECTION } from '@garmetix/shared-utils'
 import { formatDate, useBooksApiClient } from '../utils/books-api'
 
 useHead({ title: 'GST Audit - Garmetix Books' })
@@ -156,7 +157,7 @@ const findings = ref<AuditFinding[]>([])
 const lastRunResult = ref<RunResult | null>(null)
 
 const moduleAreaItems = [
-  { label: 'All Modules', value: '' },
+  { label: 'All Modules', value: NO_SELECTION },
   { label: 'Product', value: 'Product' },
   { label: 'Customer', value: 'Customer' },
   { label: 'Vendor', value: 'Vendor' },
@@ -168,10 +169,10 @@ const statusFilterItems = [
   { label: 'Fixed', value: 'Fixed' },
   { label: 'Accepted', value: 'Accepted' },
   { label: 'Ignored', value: 'Ignored' },
-  { label: 'All Status', value: '' }
+  { label: 'All Status', value: NO_SELECTION }
 ]
 const severityFilterItems = [
-  { label: 'All Severity', value: '' },
+  { label: 'All Severity', value: NO_SELECTION },
   { label: 'Error', value: 'Error' },
   { label: 'Warning', value: 'Warning' },
   { label: 'Info', value: 'Info' }

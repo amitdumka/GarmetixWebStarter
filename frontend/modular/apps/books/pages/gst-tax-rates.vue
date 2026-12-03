@@ -25,7 +25,7 @@
       <div class="mb-3 grid gap-2 sm:grid-cols-3">
         <UInput v-model="filters.hsnCode" icon="i-lucide-hash" placeholder="HSN code" @keyup.enter="refresh" />
         <UInput v-model="filters.productCategory" icon="i-lucide-search" placeholder="Product category" @keyup.enter="refresh" />
-        <USelect v-model="filters.isActive" :items="activeFilterItems" />
+        <USelect :model-value="toSelectValue(filters.isActive)" @update:model-value="filters.isActive = fromSelectValue($event)" :items="activeFilterItems" />
       </div>
       <UButton size="sm" color="neutral" variant="soft" icon="i-lucide-search" :loading="loading" @click="refresh">Search</UButton>
 
@@ -158,6 +158,7 @@
 </template>
 
 <script setup lang="ts">
+import { toSelectValue, fromSelectValue, NO_SELECTION } from '@garmetix/shared-utils'
 import { formatDate, useBooksApiClient } from '../utils/books-api'
 
 useHead({ title: 'GST Rate Master - Garmetix Books' })
@@ -201,7 +202,7 @@ const rows = ref<RateRow[]>([])
 
 const filters = reactive({ hsnCode: '', productCategory: '', isActive: '' })
 const activeFilterItems = [
-  { label: 'All Status', value: '' },
+  { label: 'All Status', value: NO_SELECTION },
   { label: 'Active Only', value: 'true' },
   { label: 'Inactive Only', value: 'false' }
 ]

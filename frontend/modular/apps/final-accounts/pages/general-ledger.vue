@@ -39,7 +39,7 @@
               <UInput v-model="journalForm.onDate" type="date" icon="i-lucide-calendar" required />
             </UFormField>
             <UFormField label="Fiscal period" name="fiscalPeriodId">
-              <USelectMenu v-model="journalForm.fiscalPeriodId" :items="periodSelectItems" value-key="value" class="w-full" />
+              <USelectMenu :model-value="toSelectValue(journalForm.fiscalPeriodId)" @update:model-value="journalForm.fiscalPeriodId = fromSelectValue($event)" :items="periodSelectItems" value-key="value" class="w-full" />
             </UFormField>
           </div>
 
@@ -68,7 +68,7 @@
                   <UButton type="button" icon="i-lucide-trash-2" color="error" variant="ghost" size="xs" :disabled="journalForm.lines.length <= 2" @click="removeLine(index)" />
                 </UTooltip>
               </div>
-              <USelectMenu v-model="line.accountId" :items="accountSelectItems" value-key="value" class="w-full" />
+              <USelectMenu :model-value="toSelectValue(line.accountId)" @update:model-value="line.accountId = fromSelectValue($event)" :items="accountSelectItems" value-key="value" class="w-full" />
               <div class="grid gap-2 sm:grid-cols-2">
                 <UInput v-model.number="line.debit" type="number" min="0" step="0.01" icon="i-lucide-arrow-down-to-line" />
                 <UInput v-model.number="line.credit" type="number" min="0" step="0.01" icon="i-lucide-arrow-up-from-line" />
@@ -217,6 +217,7 @@
 </template>
 
 <script setup lang="ts">
+import { toSelectValue, fromSelectValue, NO_SELECTION } from '@garmetix/shared-utils'
 import {
   formatFinalAccountsDate,
   formatFinalAccountsDateOnly,
@@ -274,11 +275,11 @@ const metricCards = computed(() => [
   { label: 'Accounts', value: accounts.value.length, icon: 'i-lucide-list-tree' }
 ])
 const accountSelectItems = computed<SelectItem[]>(() => [
-  { label: 'Select account', value: '' },
+  { label: 'Select account', value: NO_SELECTION },
   ...accounts.value.filter(item => item.isActive).map(item => ({ label: `${item.code} - ${item.name}`, value: item.id }))
 ])
 const periodSelectItems = computed<SelectItem[]>(() => [
-  { label: 'Auto by date', value: '' },
+  { label: 'Auto by date', value: NO_SELECTION },
   ...periods.value.map(period => ({ label: `${period.name} (${period.status})`, value: period.id }))
 ])
 const validationSummary = computed(() => {

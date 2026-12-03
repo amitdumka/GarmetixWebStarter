@@ -62,7 +62,7 @@
           </div>
 
           <UFormField label="Parent account" name="parentAccountId">
-            <USelectMenu v-model="accountForm.parentAccountId" :items="accountParentOptions" value-key="value" class="w-full" />
+            <USelectMenu :model-value="toSelectValue(accountForm.parentAccountId)" @update:model-value="accountForm.parentAccountId = fromSelectValue($event)" :items="accountParentOptions" value-key="value" class="w-full" />
           </UFormField>
 
           <div class="grid gap-3 sm:grid-cols-2">
@@ -141,7 +141,7 @@
           </div>
 
           <UFormField label="Parent group" name="parentGroupId">
-            <USelectMenu v-model="groupForm.parentGroupId" :items="groupParentOptions" value-key="value" class="w-full" />
+            <USelectMenu :model-value="toSelectValue(groupForm.parentGroupId)" @update:model-value="groupForm.parentGroupId = fromSelectValue($event)" :items="groupParentOptions" value-key="value" class="w-full" />
           </UFormField>
 
           <USwitch v-model="groupForm.isActive" label="Active" />
@@ -257,6 +257,7 @@
 </template>
 
 <script setup lang="ts">
+import { toSelectValue, fromSelectValue, NO_SELECTION } from '@garmetix/shared-utils'
 import {
   type FinalAccountsAccount,
   type FinalAccountsAccountGroup,
@@ -351,12 +352,12 @@ const metricCards = computed(() => [
 ])
 const groupSelectItems = computed<SelectItem[]>(() => groups.value.map(group => ({ label: `${group.code} - ${group.name}`, value: group.id })))
 const groupParentOptions = computed<SelectItem[]>(() => [
-  { label: 'No parent', value: '' },
+  { label: 'No parent', value: NO_SELECTION },
   ...groups.value.filter(group => group.id !== selectedGroupId.value).map(group => ({ label: `${group.code} - ${group.name}`, value: group.id }))
 ])
 const accountSelectItems = computed<SelectItem[]>(() => accounts.value.map(account => ({ label: `${account.code} - ${account.name}`, value: account.id })))
 const accountParentOptions = computed<SelectItem[]>(() => [
-  { label: 'No parent', value: '' },
+  { label: 'No parent', value: NO_SELECTION },
   ...accounts.value.filter(account => account.id !== selectedAccountId.value).map(account => ({ label: `${account.code} - ${account.name}`, value: account.id }))
 ])
 const filteredAccounts = computed(() => {

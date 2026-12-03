@@ -12,6 +12,7 @@
     "@garmetix/shared-api": "6.0.51",
     "@garmetix/shared-auth": "6.0.51",
     "@garmetix/shared-types": "6.0.51",
-    "@garmetix/shared-ui": "6.0.51"
+    "@garmetix/shared-ui": "6.0.51",
+    "@garmetix/shared-utils": "6.0.51"
   }
 }

@@ -36,8 +36,8 @@
       <div class="mb-3 grid gap-2 sm:grid-cols-4">
         <UInput v-model="filters.hsnCode" icon="i-lucide-hash" placeholder="HSN code" @keyup.enter="refresh" />
         <UInput v-model="filters.description" icon="i-lucide-search" placeholder="Description" @keyup.enter="refresh" />
-        <USelect v-model="filters.codeType" :items="codeTypeFilterItems" />
-        <USelect v-model="filters.isActive" :items="activeFilterItems" />
+        <USelect :model-value="toSelectValue(filters.codeType)" @update:model-value="filters.codeType = fromSelectValue($event)" :items="codeTypeFilterItems" />
+        <USelect :model-value="toSelectValue(filters.isActive)" @update:model-value="filters.isActive = fromSelectValue($event)" :items="activeFilterItems" />
       </div>
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
         <UButton size="sm" color="neutral" variant="soft" icon="i-lucide-search" :loading="loading" @click="refresh">Search</UButton>
@@ -156,6 +156,7 @@
 </template>
 
 <script setup lang="ts">
+import { toSelectValue, fromSelectValue, NO_SELECTION } from '@garmetix/shared-utils'
 import { useBooksApiClient } from '../utils/books-api'
 
 useHead({ title: 'HSN/SAC Master - Garmetix Books' })
@@ -200,12 +201,12 @@ const pageSize = 50
 
 const filters = reactive({ hsnCode: '', description: '', codeType: '', isActive: '' })
 const codeTypeFilterItems = [
-  { label: 'All Types', value: '' },
+  { label: 'All Types', value: NO_SELECTION },
   { label: 'Goods', value: 'Goods' },
   { label: 'Service', value: 'Service' }
 ]
 const activeFilterItems = [
-  { label: 'All Status', value: '' },
+  { label: 'All Status', value: NO_SELECTION },
   { label: 'Active Only', value: 'true' },
   { label: 'Inactive Only', value: 'false' }
 ]

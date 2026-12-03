@@ -32,3 +32,17 @@ export function isActiveEmployee(employee: Record<string, unknown> | null | unde
   return isWorking && !INACTIVE_EMPLOYEE_STATUSES.has(status)
 }
 
+/**
+ * The dropdown library rejects an option whose value is '': a USelect crashes the whole page and a
+ * USelectMenu silently fails to open. A "none" / "all" option uses NO_SELECTION instead, and these two
+ * convert at the dropdown, so the page's own state (filters, payloads) keeps using ''.
+ */
+export const NO_SELECTION = '__none__'
+
+export function toSelectValue(value: unknown): string {
+  return String(value ?? '') || NO_SELECTION
+}
+
+export function fromSelectValue(value: unknown): string {
+  return value === NO_SELECTION ? '' : String(value ?? '')
+}

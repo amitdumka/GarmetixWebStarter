@@ -19,10 +19,10 @@
 
     <div class="garmetix-section-card grid gap-3 lg:grid-cols-5">
       <UFormField label="Company" class="lg:col-span-1">
-        <USelect v-model="selectedCompanyId" :items="companyOptions" placeholder="All companies" @update:model-value="onCompanyChanged" />
+        <USelect :model-value="toSelectValue(selectedCompanyId)" @update:model-value="selectedCompanyId = fromSelectValue($event); onCompanyChanged()" :items="companyOptions" placeholder="All companies" />
       </UFormField>
       <UFormField label="Store" class="lg:col-span-1">
-        <USelect v-model="selectedStoreId" :items="storeOptions" placeholder="All stores" />
+        <USelect :model-value="toSelectValue(selectedStoreId)" @update:model-value="selectedStoreId = fromSelectValue($event)" :items="storeOptions" placeholder="All stores" />
       </UFormField>
       <UFormField label="From">
         <UInput v-model="filters.from" type="date" />
@@ -193,7 +193,7 @@
 </template>
 
 <script setup lang="ts">
-import { formatIndianMoney, stripServerUrl } from '@garmetix/shared-utils'
+import { formatIndianMoney, stripServerUrl, toSelectValue, fromSelectValue, NO_SELECTION } from '@garmetix/shared-utils'
 import { readArray, readNumber, readText, toRows, type ApiRecord, useCrmApiClient } from '../../utils/crm-api'
 
 const router = useRouter()
@@ -219,14 +219,14 @@ const filters = reactive({
   to: toDateInput(today)
 })
 
-const companyOptions = computed(() => [{ label: 'All companies', value: '' }, ...companies.value.map(item => ({
+const companyOptions = computed(() => [{ label: 'All companies', value: NO_SELECTION }, ...companies.value.map(item => ({
   label: readText(item, ['name', 'companyName'], 'Company'),
   value: String(item.id || '')
 }))])
 
 const storeOptions = computed(() => {
   const visibleStores = stores.value.filter(item => !selectedCompanyId.value || readText(item, ['companyId'], '') === selectedCompanyId.value)
-  return [{ label: 'All stores', value: '' }, ...visibleStores.map(item => ({
+  return [{ label: 'All stores', value: NO_SELECTION }, ...visibleStores.map(item => ({
     label: readText(item, ['name', 'storeName'], 'Store'),
     value: String(item.id || '')
   }))]

@@ -39,7 +39,7 @@
               <UInput v-model="form.adjustmentDate" type="date" icon="i-lucide-calendar" required />
             </UFormField>
             <UFormField label="Fiscal period" name="fiscalPeriodId">
-              <USelectMenu v-model="form.fiscalPeriodId" :items="periodSelectItems" value-key="value" class="w-full" />
+              <USelectMenu :model-value="toSelectValue(form.fiscalPeriodId)" @update:model-value="form.fiscalPeriodId = fromSelectValue($event)" :items="periodSelectItems" value-key="value" class="w-full" />
             </UFormField>
           </div>
 
@@ -227,6 +227,7 @@
 </template>
 
 <script setup lang="ts">
+import { toSelectValue, fromSelectValue, NO_SELECTION } from '@garmetix/shared-utils'
 import {
   formatFinalAccountsDate,
   formatFinalAccountsDateOnly,
@@ -307,7 +308,7 @@ const accountSelectItems = computed<SelectItem[]>(() => [
 ])
 
 const periodSelectItems = computed<SelectItem[]>(() => [
-  { label: 'Auto period', value: '' },
+  { label: 'Auto period', value: NO_SELECTION },
   ...periods.value.map(item => ({ label: `${item.name} (${item.status})`, value: item.id }))
 ])
 

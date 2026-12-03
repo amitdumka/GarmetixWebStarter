@@ -42,7 +42,7 @@
         </UFormField>
       </div>
       <div class="mt-3 flex flex-wrap items-center gap-3">
-        <USelectMenu v-model="filters.accountId" :items="accountSelectItems" value-key="value" class="w-full sm:w-80" />
+        <USelectMenu :model-value="toSelectValue(filters.accountId)" @update:model-value="filters.accountId = fromSelectValue($event)" :items="accountSelectItems" value-key="value" class="w-full sm:w-80" />
         <UCheckbox v-model="filters.includeZeroBalances" label="Zero balances" />
         <UCheckbox v-model="filters.includeReversed" label="Reversed audit rows" />
         <UCheckbox v-model="filters.hideZeroStatementLines" label="Hide zero P&L lines" />
@@ -282,6 +282,7 @@
 </template>
 
 <script setup lang="ts">
+import { toSelectValue, fromSelectValue, NO_SELECTION } from '@garmetix/shared-utils'
 import {
   formatFinalAccountsDateOnly,
   type FinalAccountsAccount,
@@ -346,7 +347,7 @@ const scheduleItems = ['All', 'DebtorAgeing', 'CreditorAgeing', 'Inventory', 'Fi
 const messageTitle = computed(() => messageTone.value === 'error' ? 'Report unavailable' : 'Reports')
 const messageIcon = computed(() => messageTone.value === 'error' ? 'i-lucide-circle-alert' : 'i-lucide-info')
 const accountSelectItems = computed<SelectItem[]>(() => [
-  { label: 'All active accounts', value: '' },
+  { label: 'All active accounts', value: NO_SELECTION },
   ...accounts.value.map(item => ({ label: `${item.code} - ${item.name}`, value: item.id }))
 ])
 const ledgerTotalPages = computed(() => Math.max(1, Math.ceil(ledger.value.totalCount / ledgerPageSize.value)))

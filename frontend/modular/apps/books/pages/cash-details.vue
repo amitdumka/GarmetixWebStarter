@@ -71,7 +71,7 @@
         </label>
         <label class="space-y-1 text-sm xl:col-span-4">
           <span class="text-muted">Party</span>
-          <USelect v-model="transactionForm.partyId" :items="partySelectItems" placeholder="Optional party" />
+          <USelect :model-value="toSelectValue(transactionForm.partyId)" @update:model-value="transactionForm.partyId = fromSelectValue($event)" :items="partySelectItems" placeholder="Optional party" />
         </label>
         <label class="space-y-1 text-sm xl:col-span-4">
           <span class="text-muted">Reference / UTR / Cheque</span>
@@ -179,7 +179,7 @@
       <form class="grid gap-3 xl:grid-cols-12" @submit.prevent="submitStatementAction">
         <label v-if="statementAction.mode === 'reconcile'" class="space-y-1 text-sm xl:col-span-4">
           <span class="text-muted">Matching Bank Transaction</span>
-          <USelect v-model="statementAction.bankTransactionId" :items="bankTransactionSelectItems" placeholder="Optional matching transaction" />
+          <USelect :model-value="toSelectValue(statementAction.bankTransactionId)" @update:model-value="statementAction.bankTransactionId = fromSelectValue($event)" :items="bankTransactionSelectItems" placeholder="Optional matching transaction" />
         </label>
         <label class="space-y-1 text-sm xl:col-span-3">
           <span class="text-muted">Action Date</span>
@@ -243,7 +243,7 @@
         </label>
         <label class="space-y-1 text-sm xl:col-span-3">
           <span class="text-muted">Matching Transaction</span>
-          <USelect v-model="chequeLifecycle.bankTransactionId" :items="bankTransactionSelectItems" placeholder="Optional transaction" />
+          <USelect :model-value="toSelectValue(chequeLifecycle.bankTransactionId)" @update:model-value="chequeLifecycle.bankTransactionId = fromSelectValue($event)" :items="bankTransactionSelectItems" placeholder="Optional transaction" />
         </label>
         <label class="space-y-1 text-sm xl:col-span-2">
           <span class="text-muted">Confirmation</span>
@@ -272,7 +272,7 @@
       <form class="grid gap-3 xl:grid-cols-12" @submit.prevent="saveVendorBankAccount">
         <label class="space-y-1 text-sm xl:col-span-3">
           <span class="text-muted">Vendor</span>
-          <USelect v-model="vendorBankForm.vendorId" :items="vendorSelectItems" placeholder="Select vendor" />
+          <USelect :model-value="toSelectValue(vendorBankForm.vendorId)" @update:model-value="vendorBankForm.vendorId = fromSelectValue($event)" :items="vendorSelectItems" placeholder="Select vendor" />
         </label>
         <label class="space-y-1 text-sm xl:col-span-3">
           <span class="text-muted">Bank</span>
@@ -536,7 +536,7 @@
 </template>
 
 <script setup lang="ts">
-import { formatIndianMoney } from '@garmetix/shared-utils'
+import { formatIndianMoney, toSelectValue, fromSelectValue, NO_SELECTION } from '@garmetix/shared-utils'
 import {
   accountTypeOptions,
   formatDate,
@@ -700,18 +700,18 @@ const bankAccountOptions = computed(() => {
     label: bankAccountLabel(item),
     value: readText(item, ['id'], '')
   })).filter(item => item.value)
-  return rows.length ? rows : [{ label: 'No bank accounts', value: '' }]
+  return rows
 })
 const bankSelectItems = computed(() => {
   const rows = banks.value.map(item => ({ label: readText(item, ['name']), value: readText(item, ['id'], '') })).filter(item => item.value)
-  return rows.length ? rows : [{ label: 'No banks', value: '' }]
+  return rows
 })
 const ledgerSelectItems = computed(() => {
   const rows = ledgers.value.map(item => ({ label: readText(item, ['name']), value: readText(item, ['id'], '') })).filter(item => item.value)
-  return rows.length ? rows : [{ label: 'No ledgers', value: '' }]
+  return rows
 })
 const vendorSelectItems = computed(() => [
-  { label: 'No vendor linked', value: '' },
+  { label: 'No vendor linked', value: NO_SELECTION },
   ...vendors.value.map(item => ({ label: readText(item, ['name', 'vendorName']), value: readText(item, ['id'], '') })).filter(item => item.value)
 ])
 const contraLedgerOptions = computed(() => {
@@ -722,11 +722,11 @@ const contraLedgerOptions = computed(() => {
     .filter(item => item.value)
 })
 const partySelectItems = computed(() => [
-  { label: 'No party', value: '' },
+  { label: 'No party', value: NO_SELECTION },
   ...parties.value.map(item => ({ label: readText(item, ['name']), value: readText(item, ['id'], '') })).filter(item => item.value)
 ])
 const bankTransactionSelectItems = computed(() => [
-  { label: 'No linked transaction', value: '' },
+  { label: 'No linked transaction', value: NO_SELECTION },
   ...bankTransactions.value
     .filter(item => !selectedBankAccountId.value || readText(item, ['bankAccountId'], '') === selectedBankAccountId.value)
     .map(item => ({

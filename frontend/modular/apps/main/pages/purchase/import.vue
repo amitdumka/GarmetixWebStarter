@@ -96,7 +96,7 @@
             </div>
             <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <UFormField label="Vendor">
-                <USelectMenu v-model="headerForm.vendorId" :items="vendorItems" value-key="value" searchable placeholder="Existing vendor" @update:model-value="onVendorSelected" />
+                <USelectMenu :model-value="toSelectValue(headerForm.vendorId)" @update:model-value="headerForm.vendorId = fromSelectValue($event); onVendorSelected()" :items="vendorItems" value-key="value" searchable placeholder="Existing vendor" />
               </UFormField>
               <UFormField label="Vendor name">
                 <UInput v-model="headerForm.vendorNameFinal" />
@@ -327,7 +327,7 @@
 
 <script setup lang="ts">
 import { getStoredUser } from '@garmetix/shared-auth'
-import { formatIndianMoney } from '@garmetix/shared-utils'
+import { formatIndianMoney, toSelectValue, fromSelectValue, NO_SELECTION } from '@garmetix/shared-utils'
 import { readArray, readNumber, readText, toRows, type ApiRecord, useMainApiClient } from '../../utils/main-api'
 
 interface LineRow {
@@ -413,7 +413,7 @@ const filesModal = reactive({ open: false, loading: false, downloadingId: '', it
 
 const storeItems = computed(() => stores.value.map(item => ({ label: readText(item, ['name'], 'Store'), value: readText(item, ['id'], '') })))
 const vendorItems = computed(() => [
-  { label: '+ Manual / unmatched vendor', value: '' },
+  { label: '+ Manual / unmatched vendor', value: NO_SELECTION },
   ...vendors.value.map(item => ({ label: readText(item, ['name']), value: readText(item, ['id'], '') }))
 ])
 const bankAccountItems = computed(() => bankAccounts.value.map(item => ({ label: readText(item, ['accountName', 'name'], 'Bank account'), value: readText(item, ['id'], '') })))

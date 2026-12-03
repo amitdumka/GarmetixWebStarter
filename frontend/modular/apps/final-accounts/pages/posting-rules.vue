@@ -65,7 +65,7 @@
           </UFormField>
 
           <UFormField label="Account" name="accountId">
-            <USelectMenu v-model="mappingForm.accountId" :items="accountSelectItems" value-key="value" class="w-full" />
+            <USelectMenu :model-value="toSelectValue(mappingForm.accountId)" @update:model-value="mappingForm.accountId = fromSelectValue($event)" :items="accountSelectItems" value-key="value" class="w-full" />
           </UFormField>
 
           <UFormField label="Notes" name="notes">
@@ -141,6 +141,7 @@
 </template>
 
 <script setup lang="ts">
+import { toSelectValue, fromSelectValue, NO_SELECTION } from '@garmetix/shared-utils'
 import {
   type FinalAccountsAccount,
   type FinalAccountsAccountMapping,
@@ -214,7 +215,7 @@ const requirementSelectItems = computed<SelectItem[]>(() => requirements.value.m
   value: `${item.sourceType}|${item.mappingKey}`
 })))
 const accountSelectItems = computed<SelectItem[]>(() => [
-  { label: 'Select account', value: '' },
+  { label: 'Select account', value: NO_SELECTION },
   ...accounts.value.filter(item => item.isActive).map(item => ({ label: `${item.code} - ${item.name}`, value: item.id }))
 ])
 const previewSummary = computed(() => {
