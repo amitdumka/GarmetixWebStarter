@@ -219,6 +219,7 @@ public static class GstTaxEndpoints
             TimeoutSeconds = Math.Clamp(request.TimeoutSeconds, 5, 120),
             MaxRetries = Math.Clamp(request.MaxRetries, 0, 5),
             Notes = request.Notes,
+            ConfigJson = string.IsNullOrWhiteSpace(request.ConfigJson) ? null : request.ConfigJson.Trim(),
             CreatedBy = context.User.Identity?.Name
         };
 
@@ -264,6 +265,7 @@ public static class GstTaxEndpoints
         provider.TimeoutSeconds = Math.Clamp(request.TimeoutSeconds, 5, 120);
         provider.MaxRetries = Math.Clamp(request.MaxRetries, 0, 5);
         provider.Notes = request.Notes;
+        provider.ConfigJson = string.IsNullOrWhiteSpace(request.ConfigJson) ? null : request.ConfigJson.Trim();
         provider.UpdatedBy = context.User.Identity?.Name;
         provider.UpdatedAt = DateTime.UtcNow;
 
@@ -457,6 +459,7 @@ public static class GstTaxEndpoints
         Guid id,
         GstinTestRequest request,
         GarmetixDbContext db,
+        GstGenericRestClient genericRest,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -491,10 +494,34 @@ public static class GstTaxEndpoints
                 ? $"Format valid and found in the local GSTIN cache (last verified {cached.LastVerifiedAt:yyyy-MM-dd})."
                 : "Format is valid, but this GSTIN is not yet in the local cache. Verify it once online (Stage GST-3) to cache it.";
         }
+        else if (provider.ProviderType == "GenericRestProvider")
+        {
+            var lookup = await genericRest.LookupGstinAsync(provider, gstin, cancellationToken);
+            stopwatch.Stop();
+            success = lookup.Result.Success;
+            message = success
+                ? $"Provider answered: {lookup.Result.LegalName ?? lookup.Result.TradeName} ({lookup.Result.RegistrationStatus ?? "status not mapped"})."
+                : lookup.Result.ErrorMessage ?? "The lookup failed.";
+            db.GstApiCallLogs.Add(new GstApiCallLog
+            {
+                ProviderId = provider.Id,
+                FeatureCode = "GSTIN_LOOKUP",
+                RequestMethod = lookup.Trace.Method,
+                RequestUrl = lookup.Trace.Url,
+                ResponseStatusCode = lookup.Trace.StatusCode,
+                ErrorCode = lookup.Trace.ErrorCode,
+                IsSuccess = success,
+                ErrorMessage = success ? null : message,
+                DurationMs = (int)stopwatch.ElapsedMilliseconds,
+                Gstin = gstin
+            });
+            await db.SaveChangesAsync(cancellationToken);
+            return Results.Ok(new GstProviderTestResultDto(success, message, (int)stopwatch.ElapsedMilliseconds, DateTime.UtcNow));
+        }
         else
         {
             success = false;
-            message = $"Format is valid. Live GSTIN lookup for provider type '{provider.ProviderType}' arrives in a later GST & Taxes stage.";
+            message = $"Format is valid. Live GSTIN lookup is not implemented for provider type '{provider.ProviderType}'.";
         }
 
         stopwatch.Stop();
@@ -611,6 +638,46 @@ public static class GstTaxEndpoints
             return $"'{request.Environment}' is not a recognized environment.";
         }
 
+        foreach (var address in new[] { request.BaseUrl, request.AuthUrl })
+        {
+            if (string.IsNullOrWhiteSpace(address))
+            {
+                continue;
+            }
+
+            if (!Uri.TryCreate(address.Trim(), UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                return "Base URL and Auth URL must be full http or https addresses.";
+            }
+
+            if (request.Environment == "Production" && uri.Scheme != Uri.UriSchemeHttps && !uri.IsLoopback)
+            {
+                return "A Production provider must use https.";
+            }
+
+            if (!string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query))
+            {
+                return "Do not put user names, passwords or keys in the address. Save them under Credentials.";
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.ConfigJson))
+        {
+            if (request.ProviderType != "GenericRestProvider")
+            {
+                return "Configuration JSON is only used by the Generic REST provider type.";
+            }
+
+            try
+            {
+                GstGenericRestConfig.Parse(request.ConfigJson);
+            }
+            catch (FormatException ex)
+            {
+                return ex.Message;
+            }
+        }
+
         return null;
     }
 
@@ -631,7 +698,8 @@ public static class GstTaxEndpoints
         provider.CreatedAt,
         provider.UpdatedAt,
         provider.CreatedBy,
-        provider.UpdatedBy);
+        provider.UpdatedBy,
+        provider.ConfigJson);
 
     private static async Task<IResult> VerifyGstinAsync(
         GstinVerifyRequest request,

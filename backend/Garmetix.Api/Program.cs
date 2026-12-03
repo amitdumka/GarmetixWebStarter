@@ -251,7 +251,10 @@ builder.Services.AddRateLimiter(options => options.AddFixedWindowLimiter("brevo-
 }));
 builder.Services.Configure<EmailQueueOptions>(builder.Configuration.GetSection("Communication:EmailQueue"));
 builder.Services.AddHostedService<EmailQueueWorker>();
-builder.Services.AddHttpClient("GstGenericRestProvider");
+// No redirects: a redirect could carry the provider's API key header to another host.
+builder.Services.AddHttpClient(GstGenericRestClient.HttpClientName)
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+builder.Services.AddScoped<GstGenericRestClient>();
 builder.Services.AddScoped<GstinResolutionService>();
 builder.Services.AddScoped<GstRateResolutionService>();
 builder.Services.AddScoped<GstAuditEngineService>();

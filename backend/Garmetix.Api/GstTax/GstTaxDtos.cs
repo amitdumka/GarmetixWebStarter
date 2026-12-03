@@ -49,7 +49,8 @@ public sealed record GstProviderDetailDto(
     DateTime CreatedAt,
     DateTime? UpdatedAt,
     string? CreatedBy,
-    string? UpdatedBy);
+    string? UpdatedBy,
+    string? ConfigJson);
 
 public sealed record GstProviderSaveRequest(
     string ProviderName,
@@ -63,7 +64,8 @@ public sealed record GstProviderSaveRequest(
     int TimeoutSeconds,
     int MaxRetries,
     string? Notes,
-    List<string>? Features);
+    List<string>? Features,
+    string? ConfigJson = null);
 
 public sealed record GstProviderCatalogDto(
     IReadOnlyList<string> ProviderTypes,

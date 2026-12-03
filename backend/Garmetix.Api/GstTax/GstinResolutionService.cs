@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using System.Net.Http.Headers;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Garmetix.Core.Models.GstTax;
 using Garmetix.Infrastructure.Data;
@@ -14,7 +12,7 @@ namespace Garmetix.Api.GstTax;
 /// back to the next provider on failure only if FallbackEnabled. Every attempt is logged. Local Master
 /// (cache + format/state-code validation) is always the final honest answer - live billing never blocks on this.
 /// </summary>
-public sealed class GstinResolutionService(GarmetixDbContext db, GstCredentialProtector protector, IHttpClientFactory httpClientFactory)
+public sealed class GstinResolutionService(GarmetixDbContext db, GstGenericRestClient genericRest)
 {
     private static readonly Regex GstinFormatPattern = new(@"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
@@ -57,27 +55,21 @@ public sealed class GstinResolutionService(GarmetixDbContext db, GstCredentialPr
         {
             var stopwatch = Stopwatch.StartNew();
             GstinLookupResultDto? result = null;
+            GstProviderCallTrace? trace = null;
             string? error;
 
-            try
+            if (provider.ProviderType == "GenericRestProvider")
             {
-                if (provider.ProviderType == "GenericRestProvider")
-                {
-                    result = await CallGenericRestProviderAsync(provider, gstin, cancellationToken);
-                    error = result.Success ? null : result.ErrorMessage;
-                }
-                else
-                {
-                    error = $"Live GSTIN lookup for provider type '{provider.ProviderType}' arrives in a later GST & Taxes stage.";
-                }
+                (result, trace) = await genericRest.LookupGstinAsync(provider, gstin, cancellationToken);
+                error = result.Success ? null : result.ErrorMessage;
             }
-            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+            else
             {
-                error = ex.Message;
+                error = $"Live GSTIN lookup is not implemented for provider type '{provider.ProviderType}'.";
             }
 
             stopwatch.Stop();
-            await LogAsync(provider.Id, provider.ProviderName, gstin, result?.Success ?? false, error, (int)stopwatch.ElapsedMilliseconds, cancellationToken);
+            await LogAsync(provider.Id, gstin, result?.Success ?? false, error, trace, (int)stopwatch.ElapsedMilliseconds, cancellationToken);
 
             if (result is { Success: true })
             {
@@ -92,62 +84,6 @@ public sealed class GstinResolutionService(GarmetixDbContext db, GstCredentialPr
         }
 
         return new GstinLookupResultDto(false, gstin, null, null, null, null, await StateNameForAsync(gstin, cancellationToken), null, null, null, "Local Validation", "Format and state code checked locally. No configured provider returned verified details - configure a GSTIN provider in GST & Taxes -> API Setup, or enter details manually.");
-    }
-
-    private async Task<GstinLookupResultDto> CallGenericRestProviderAsync(GstApiProvider provider, string gstin, CancellationToken cancellationToken)
-    {
-        if (string.IsNullOrWhiteSpace(provider.BaseUrl))
-        {
-            return new GstinLookupResultDto(false, gstin, null, null, null, null, null, null, null, null, provider.ProviderName, "Provider has no Base URL configured.");
-        }
-
-        var credentials = await db.GstApiProviderCredentials.AsNoTracking()
-            .Where(c => c.ProviderId == provider.Id)
-            .ToDictionaryAsync(c => c.CredentialKey, c => protector.Unprotect(c.EncryptedValue), cancellationToken);
-
-        var client = httpClientFactory.CreateClient("GstGenericRestProvider");
-        client.Timeout = TimeSpan.FromSeconds(Math.Clamp(provider.TimeoutSeconds, 5, 120));
-
-        using var request = new HttpRequestMessage(HttpMethod.Get, CombineUrl(provider.BaseUrl, $"gstin/{Uri.EscapeDataString(gstin)}"));
-        if (credentials.TryGetValue("API_KEY", out var apiKey) && !string.IsNullOrWhiteSpace(apiKey))
-        {
-            request.Headers.TryAddWithoutValidation("x-api-key", apiKey);
-        }
-        else if (credentials.TryGetValue("AUTH_TOKEN", out var authToken) && !string.IsNullOrWhiteSpace(authToken))
-        {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", authToken);
-        }
-
-        using var response = await client.SendAsync(request, cancellationToken);
-        var body = await response.Content.ReadAsStringAsync(cancellationToken);
-        if (!response.IsSuccessStatusCode)
-        {
-            return new GstinLookupResultDto(false, gstin, null, null, null, null, null, null, null, null, provider.ProviderName, $"Provider returned HTTP {(int)response.StatusCode}.");
-        }
-
-        using var json = JsonDocument.Parse(body);
-        var root = json.RootElement;
-        var legalName = FindString(root, "legalName", "legal_name", "lgnm", "data.lgnm", "data.legalName");
-        var tradeName = FindString(root, "tradeName", "trade_name", "tradeNam", "data.tradeNam", "data.tradeName");
-        var status = FindString(root, "status", "sts", "data.sts") ?? "Active";
-        var taxpayerType = FindString(root, "taxpayerType", "ctb", "data.ctb");
-        var address = FindString(root, "principalAddress", "address", "data.principalAddress", "pradr.adr", "data.pradr.adr");
-        var stateCode = gstin.Length >= 2 ? gstin[..2] : null;
-
-        var success = !string.IsNullOrWhiteSpace(legalName) || !string.IsNullOrWhiteSpace(tradeName);
-        return new GstinLookupResultDto(
-            success,
-            gstin,
-            legalName,
-            tradeName,
-            taxpayerType,
-            status,
-            stateCode,
-            await StateNameForAsync(gstin, cancellationToken),
-            address,
-            DateTime.UtcNow,
-            provider.ProviderName,
-            success ? null : "Provider response did not include a legal or trade name.");
     }
 
     private async Task UpsertCacheAsync(string gstin, GstinLookupResultDto result, string source, CancellationToken cancellationToken)
@@ -198,25 +134,19 @@ public sealed class GstinResolutionService(GarmetixDbContext db, GstCredentialPr
         return FromCache(entry);
     }
 
-    private async Task LogAsync(Guid providerId, string providerName, string gstin, bool success, string? error, int durationMs, CancellationToken cancellationToken)
+    private async Task LogAsync(Guid providerId, string gstin, bool success, string? error, GstProviderCallTrace? trace, int durationMs, CancellationToken cancellationToken)
     {
-        // Error text can come from outside this code, so stored credentials are stripped from it before saving.
-        if (error is not null)
-        {
-            var encrypted = await db.GstApiProviderCredentials.AsNoTracking()
-                .Where(c => c.ProviderId == providerId)
-                .Select(c => c.EncryptedValue)
-                .ToListAsync(cancellationToken);
-            error = GstLogRedaction.Redact(error, encrypted.Select(protector.Unprotect));
-        }
-
         db.GstApiCallLogs.Add(new GstApiCallLog
         {
             ProviderId = providerId,
             FeatureCode = "GSTIN_LOOKUP",
-            RequestMethod = "GET",
+            RequestMethod = trace?.Method,
+            RequestUrl = trace?.Url,
+            ResponseStatusCode = trace?.StatusCode,
+            ErrorCode = trace?.ErrorCode,
             IsSuccess = success,
-            ErrorMessage = error,
+            // The REST client has already removed this provider's secrets; this catches anything else.
+            ErrorMessage = GstLogRedaction.Redact(error),
             DurationMs = durationMs,
             Gstin = gstin
         });
@@ -247,52 +177,4 @@ public sealed class GstinResolutionService(GarmetixDbContext db, GstCredentialPr
         cached.LastVerifiedAt,
         $"{cached.VerificationSource ?? "Cache"} (cached)",
         null);
-
-    private static string CombineUrl(string baseUrl, string path) => $"{baseUrl.TrimEnd('/')}/{path.TrimStart('/')}";
-
-    private static string? FindString(JsonElement root, params string[] paths)
-    {
-        foreach (var path in paths)
-        {
-            if (TryReadPath(root, path.Split('.', StringSplitOptions.RemoveEmptyEntries), out var value) && value.ValueKind != JsonValueKind.Null)
-            {
-                var text = value.ValueKind == JsonValueKind.String ? value.GetString() : value.ToString();
-                if (!string.IsNullOrWhiteSpace(text))
-                {
-                    return text.Trim();
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private static bool TryReadPath(JsonElement root, IReadOnlyList<string> segments, out JsonElement value)
-    {
-        value = root;
-        foreach (var segment in segments)
-        {
-            if (value.ValueKind != JsonValueKind.Object || !TryGetPropertyIgnoreCase(value, segment, out value))
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool TryGetPropertyIgnoreCase(JsonElement element, string name, out JsonElement value)
-    {
-        foreach (var property in element.EnumerateObject())
-        {
-            if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
-            {
-                value = property.Value;
-                return true;
-            }
-        }
-
-        value = default;
-        return false;
-    }
 }

@@ -31,6 +31,8 @@ public class GstApiProvider : BaseEntity
     [Display(Name = "Timeout Seconds")] public int TimeoutSeconds { get; set; } = 30;
     [Display(Name = "Max Retries")] public int MaxRetries { get; set; } = 1;
     [Display(Name = "Notes")] public string? Notes { get; set; }
+    /// <summary>Request and response settings of a Generic REST provider. Holds placeholders, never secrets.</summary>
+    [Display(Name = "Config JSON")] public string? ConfigJson { get; set; }
     [Display(Name = "Created By")] public string? CreatedBy { get; set; }
     [Display(Name = "Updated By")] public string? UpdatedBy { get; set; }
 }

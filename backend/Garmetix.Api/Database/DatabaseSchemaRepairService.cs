@@ -441,6 +441,11 @@ public static class DatabaseSchemaRepairService
             );
             """, cancellationToken);
 
+        // Added after the table first shipped, so existing databases need the column added.
+        await db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE "GstApiProviders" ADD COLUMN IF NOT EXISTS "ConfigJson" text NULL;
+            """, cancellationToken);
+
         await db.Database.ExecuteSqlRawAsync("""
             CREATE INDEX IF NOT EXISTS "IX_GstApiProviders_CompanyId_StoreId_IsEnabled_Priority" ON "GstApiProviders" ("CompanyId", "StoreId", "IsEnabled", "Priority");
             CREATE UNIQUE INDEX IF NOT EXISTS "IX_GstApiProviderFeatures_ProviderId_FeatureCode" ON "GstApiProviderFeatures" ("ProviderId", "FeatureCode");

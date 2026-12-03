@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Garmetix.Api.Auth;
 using Garmetix.Api.Database;
+using Garmetix.Api.GstReturns;
 using Garmetix.Core.Models.GstTax;
 using Garmetix.Core.Models.Inventory;
 using Garmetix.Infrastructure.Data;
@@ -11,9 +12,7 @@ namespace Garmetix.Api.GstTax;
 
 /// <summary>
 /// Local HSN/SAC master - the first-class, API-independent source used for daily billing (spec section 1.5/6.4).
-/// Bulk import accepts CSV rather than a real .xlsx parser: this codebase has no Excel-reading library, and a
-/// hand-rolled OpenXML parser for arbitrary uploaded workbooks is a real correctness risk for a data-load path.
-/// CSV covers the same "bulk load a HSN directory" need with far less risk; documented as a deliberate simplification.
+/// Bulk import accepts CSV or an .xlsx workbook (first worksheet); see <see cref="GstHsnImportParser"/>.
 /// </summary>
 public static class GstHsnEndpoints
 {
@@ -22,6 +21,9 @@ public static class GstHsnEndpoints
         "HsnCode", "CodeType", "ChapterCode", "Description", "TechnicalDescription", "CommonTradeDescription",
         "DefaultUqc", "DefaultGstRate", "CgstRate", "SgstRate", "IgstRate", "CessRate", "Source", "IsActive"
     ];
+
+    private const long MaxUploadBytes = 10 * 1024 * 1024;
+    private static readonly string[] RateColumns = ["DefaultGstRate", "CgstRate", "SgstRate", "IgstRate", "CessRate"];
 
     public static RouteGroupBuilder MapGstHsnEndpoints(this WebApplication app)
     {
@@ -36,7 +38,8 @@ public static class GstHsnEndpoints
         group.MapPost("/search", SearchAsync);
         group.MapPost("/bulk-status", BulkStatusAsync).RequireAuthorization(GarmetixPolicies.Edit);
         group.MapGet("/template", DownloadTemplate);
-        group.MapPost("/import-csv", ImportCsvAsync).RequireAuthorization(GarmetixPolicies.Edit).DisableAntiforgery();
+        group.MapPost("/import", ImportAsync).RequireAuthorization(GarmetixPolicies.Edit).DisableAntiforgery();
+        group.MapPost("/import-csv", ImportAsync).RequireAuthorization(GarmetixPolicies.Edit).DisableAntiforgery(); // earlier name
 
         return group;
     }
@@ -224,14 +227,21 @@ public static class GstHsnEndpoints
         return Results.Ok(new { message = $"{rows.Count} HSN/SAC entries updated.", updated = rows.Count });
     }
 
-    private static IResult DownloadTemplate()
+    private static IResult DownloadTemplate(string? format = null)
     {
+        string[] sample = ["6203", "Goods", "62", "Men's suits, jackets etc", "", "", "PCS", "5", "2.5", "2.5", "5", "0", "GST Import Template", "true"];
+        if (string.Equals(format, "xlsx", StringComparison.OrdinalIgnoreCase))
+        {
+            var workbook = SimpleXlsxBuilder.Build([new XlsxSheet("HSN SAC", CsvHeader, [sample])]);
+            return Results.File(workbook, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "garmetix-hsn-import-template.xlsx");
+        }
+
         var csv = string.Join(",", CsvHeader) + "\n" +
-                  "6203,Goods,62,\"Men's suits, jackets etc\",,,PCS,5,2.5,2.5,5,0,GST Import Template,true\n";
+                  string.Join(",", sample.Select(v => v.Contains(',') ? $"\"{v}\"" : v)) + "\n";
         return Results.File(Encoding.UTF8.GetBytes(csv), "text/csv", "garmetix-hsn-import-template.csv");
     }
 
-    private static async Task<IResult> ImportCsvAsync(
+    private static async Task<IResult> ImportAsync(
         HttpRequest httpRequest,
         GarmetixDbContext db,
         ILoggerFactory loggerFactory,
@@ -241,7 +251,7 @@ public static class GstHsnEndpoints
 
         if (!httpRequest.HasFormContentType)
         {
-            return Results.BadRequest(new { message = "Upload the CSV as multipart/form-data with field name 'file'." });
+            return Results.BadRequest(new { message = "Upload the file as multipart/form-data with field name 'file'." });
         }
 
         var form = await httpRequest.ReadFormAsync(cancellationToken);
@@ -251,47 +261,61 @@ public static class GstHsnEndpoints
             return Results.BadRequest(new { message = "No file uploaded." });
         }
 
-        using var reader = new StreamReader(file.OpenReadStream());
-        var headerLine = await reader.ReadLineAsync(cancellationToken);
-        if (headerLine is null)
+        if (file.Length > MaxUploadBytes)
         {
-            return Results.BadRequest(new { message = "The file is empty." });
+            return Results.BadRequest(new { message = "The file is larger than 10 MB. Split it into smaller files." });
         }
 
-        var headers = SplitCsvLine(headerLine).Select(h => h.Trim()).ToArray();
+        GstImportSheet sheet;
+        try
+        {
+            await using var stream = file.OpenReadStream();
+            sheet = GstHsnImportParser.Parse(stream);
+        }
+        catch (InvalidDataException ex)
+        {
+            return Results.BadRequest(new { message = ex.Message });
+        }
+
+        if (!sheet.Headers.Contains("HsnCode", StringComparer.OrdinalIgnoreCase))
+        {
+            return Results.BadRequest(new { message = "The first row must hold the column names, including HsnCode. Download the template to see them." });
+        }
+
         var errors = new List<string>();
         int rowsRead = 0, created = 0, updated = 0, skipped = 0;
-        var lineNumber = 1;
         // Rows are saved together at the end, so a database lookup cannot see a code added earlier in this file.
         var codesInFile = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
-        while (true)
+        foreach (var (lineNumber, row) in sheet.Rows)
         {
-            var line = await reader.ReadLineAsync(cancellationToken);
-            if (line is null)
-            {
-                break;
-            }
-
-            lineNumber++;
-            if (string.IsNullOrWhiteSpace(line))
-            {
-                continue;
-            }
-
             rowsRead++;
-            var values = SplitCsvLine(line);
-            var row = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            for (var i = 0; i < headers.Length && i < values.Length; i++)
-            {
-                row[headers[i]] = values[i];
-            }
-
             var hsnCode = row.GetValueOrDefault("HsnCode", "").Trim();
             if (string.IsNullOrEmpty(hsnCode))
             {
                 skipped++;
                 errors.Add($"Line {lineNumber}: missing HsnCode.");
+                continue;
+            }
+
+            // A rate that cannot be read must not be saved as "no rate".
+            var rates = new Dictionary<string, decimal?>();
+            string? badRate = null;
+            foreach (var column in RateColumns)
+            {
+                if (!TryParseRate(row.GetValueOrDefault(column), out var rate))
+                {
+                    badRate = $"Line {lineNumber}: {column} '{row.GetValueOrDefault(column)}' is not a rate between 0 and 500; this row was skipped.";
+                    break;
+                }
+
+                rates[column] = rate;
+            }
+
+            if (badRate is not null)
+            {
+                skipped++;
+                errors.Add(badRate);
                 continue;
             }
 
@@ -312,12 +336,12 @@ public static class GstHsnEndpoints
             entity.TechnicalDescription = NullIfEmpty(row.GetValueOrDefault("TechnicalDescription"));
             entity.CommonTradeDescription = NullIfEmpty(row.GetValueOrDefault("CommonTradeDescription"));
             entity.DefaultUqc = NullIfEmpty(row.GetValueOrDefault("DefaultUqc"));
-            entity.DefaultGstRate = ParseDecimalOrNull(row.GetValueOrDefault("DefaultGstRate"));
-            entity.CgstRate = ParseDecimalOrNull(row.GetValueOrDefault("CgstRate"));
-            entity.SgstRate = ParseDecimalOrNull(row.GetValueOrDefault("SgstRate"));
-            entity.IgstRate = ParseDecimalOrNull(row.GetValueOrDefault("IgstRate"));
-            entity.CessRate = ParseDecimalOrNull(row.GetValueOrDefault("CessRate"));
-            entity.Source = NullIfEmpty(row.GetValueOrDefault("Source")) ?? "CSV Import";
+            entity.DefaultGstRate = rates["DefaultGstRate"];
+            entity.CgstRate = rates["CgstRate"];
+            entity.SgstRate = rates["SgstRate"];
+            entity.IgstRate = rates["IgstRate"];
+            entity.CessRate = rates["CessRate"];
+            entity.Source = NullIfEmpty(row.GetValueOrDefault("Source")) ?? "File Import";
             entity.IsActive = !string.Equals(row.GetValueOrDefault("IsActive"), "false", StringComparison.OrdinalIgnoreCase);
 
             if (isNew)
@@ -336,35 +360,26 @@ public static class GstHsnEndpoints
         return Results.Ok(new GstHsnImportResultDto(rowsRead, created, updated, skipped, errors));
     }
 
-    private static string[] SplitCsvLine(string line)
+    private static bool TryParseRate(string? value, out decimal? rate)
     {
-        var values = new List<string>();
-        var current = new StringBuilder();
-        var inQuotes = false;
-        foreach (var ch in line)
+        rate = null;
+        var text = value?.Trim().TrimEnd('%').Trim();
+        if (string.IsNullOrEmpty(text))
         {
-            if (ch == '"')
-            {
-                inQuotes = !inQuotes;
-            }
-            else if (ch == ',' && !inQuotes)
-            {
-                values.Add(current.ToString());
-                current.Clear();
-            }
-            else
-            {
-                current.Append(ch);
-            }
+            return true;
         }
-        values.Add(current.ToString());
-        return values.Select(v => v.Trim().Trim('"')).ToArray();
+
+        if (!decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var parsed) || parsed is < 0m or > 500m)
+        {
+            return false;
+        }
+
+        rate = parsed;
+        return true;
     }
 
     private static string? NullIfEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private static string NonEmptyOr(string? value, string fallback) => string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
-    private static decimal? ParseDecimalOrNull(string? value) =>
-        !string.IsNullOrWhiteSpace(value) && decimal.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
 
     private static string? Validate(GstHsnSaveRequest request)
     {
