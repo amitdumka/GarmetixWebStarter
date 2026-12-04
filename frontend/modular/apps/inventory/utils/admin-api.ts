@@ -42,6 +42,18 @@ export function useAdminApiClient() {
     return url.toString()
   }
 
+  async function postFile(path: string, body: unknown) {
+    const headers = new Headers({ 'Content-Type': 'application/json' })
+    const token = getStoredToken(window.localStorage)
+    if (token) headers.set('Authorization', `Bearer ${token}`)
+    const response = await fetch(apiUrl(path), { method: 'POST', headers, body: JSON.stringify(body) })
+    if (!response.ok) {
+      const result = await response.json().catch(() => null)
+      throw new Error(stripServerUrl(result?.message || `Label request failed with ${response.status}`))
+    }
+    return response.blob()
+  }
+
   async function download(path: string, query?: Record<string, string | number | boolean | null | undefined>, fallbackFileName = 'garmetix-document.csv') {
     const token = getStoredToken(window.localStorage)
     const headers = new Headers()
@@ -67,7 +79,7 @@ export function useAdminApiClient() {
     URL.revokeObjectURL(objectUrl)
   }
 
-  return { apiBaseUrl, get, post, put, del, apiUrl, download }
+  return { apiBaseUrl, get, post, put, del, apiUrl, download, postFile }
 }
 
 export function readText(source: ApiRecord | null | undefined, keys: string[] | null | undefined, fallback = '-') {

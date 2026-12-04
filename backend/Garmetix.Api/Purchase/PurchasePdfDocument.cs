@@ -451,7 +451,7 @@ public static class PurchasePdfDocument
     private static byte[] BuildPdf(double width, double height, string content)
         => BuildPdf(width, height, new[] { content });
 
-    private static byte[] BuildPdf(double width, double height, IReadOnlyList<string> pageContents)
+    internal static byte[] BuildPdf(double width, double height, IReadOnlyList<string> pageContents)
     {
         var safePages = pageContents.Count == 0 ? new List<string> { string.Empty } : pageContents.ToList();
         var pageCount = safePages.Count;

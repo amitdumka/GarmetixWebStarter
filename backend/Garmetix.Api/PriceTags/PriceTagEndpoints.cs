@@ -19,6 +19,7 @@ public static class PriceTagEndpoints
         group.MapGet("/purchase-inwards/{id:guid}/items", PurchaseInwardItemsAsync);
         group.MapGet("/import-batches/{id:guid}/items", PurchaseImportBatchItemsAsync);
         group.MapPost("/prepare", PrepareAsync);
+        group.MapPost("/pdf", PreparePdf);
 
         return group;
     }
@@ -225,11 +226,26 @@ public static class PriceTagEndpoints
         return await PurchaseInwardItemsAsync(batch.PostedPurchaseInvoiceId.Value, context, db, cancellationToken);
     }
 
-    private static IResult PrepareAsync(PriceTagRequest request)
+    private static IResult PrepareAsync(PriceTagRequest request) => Results.Ok(BuildPreview(request));
+
+    private static IResult PreparePdf(PriceTagRequest request)
+    {
+        var preview = BuildPreview(request with { PrinterLanguage = "browser" });
+        if (preview.LabelCount == 0 || preview.Warnings.Count > 0 || preview.Labels.Any(label => !PriceTagPdfDocument.CanEncode(label.Barcode)))
+        {
+            var message = preview.Warnings.Count > 0 ? string.Join(" ", preview.Warnings) : "Add labels with a valid Code 128 barcode that fits the 50 mm roll.";
+            return Results.BadRequest(new { message });
+        }
+
+        return Results.File(PriceTagPdfDocument.Build(preview, request.Layout), "application/pdf");
+    }
+
+    private static PriceTagPreviewDto BuildPreview(PriceTagRequest request)
     {
         var warnings = new List<string>();
         var labelSize = NormalizeLabelSize(request.LabelSize, warnings);
         var printerLanguage = NormalizePrinterLanguage(request.PrinterLanguage);
+        var royalwood = string.Equals(request.Layout, "royalwood", StringComparison.OrdinalIgnoreCase);
         var labels = new List<PriceTagLabelDto>();
 
         foreach (var row in request.Rows ?? Array.Empty<PriceTagRequestRow>())
@@ -243,14 +259,30 @@ public static class PriceTagEndpoints
                 continue;
             }
 
+            var colour = Clean(row.Colour, 14);
+            var size = Clean(row.Size, 8);
+            if (royalwood && (colour.Length == 0 || size.Length == 0))
+            {
+                warnings.Add($"Skipped {barcode}: enter the colour and size for this label.");
+                continue;
+            }
+
+            // Allow for uncompressed Code 128 and the scanner's right quiet zone.
+            if (royalwood && printerLanguage == "tspl" && (barcode.Length > 11 || barcode.Any(ch => ch is < ' ' or > '~' or '"')))
+            {
+                warnings.Add($"Skipped {barcode}: this barcode does not fit the Royalwood layout.");
+                continue;
+            }
+
             for (var copy = 1; copy <= copies; copy++)
             {
-                labels.Add(new PriceTagLabelDto(productName, barcode, Clean(row.HsnCode, 12), Clean(row.Brand, 20), Math.Max(0, row.Mrp), copy));
+                labels.Add(new PriceTagLabelDto(productName, barcode, Clean(row.HsnCode, 12), Clean(row.Brand, 20), Math.Max(0, row.Mrp), copy,
+                    colour, size, Clean(row.Category, 14)));
             }
         }
 
-        var commands = printerLanguage == "tspl" ? BuildTspl(labelSize, labels, request.StoreName) : string.Empty;
-        return Results.Ok(new PriceTagPreviewDto(labelSize, printerLanguage, labels.Count, labels, commands, warnings));
+        var commands = printerLanguage == "tspl" ? BuildTspl(labelSize, labels, request.StoreName, royalwood) : string.Empty;
+        return new PriceTagPreviewDto(labelSize, printerLanguage, labels.Count, labels, commands, warnings);
     }
 
     private static PriceTagStockRowDto ToRow(Garmetix.Core.Models.Inventory.Stock stock, string? storeName, string? brand)
@@ -276,7 +308,8 @@ public static class PriceTagEndpoints
         var normalized = (value ?? string.Empty).Trim().ToLowerInvariant().Replace(" ", string.Empty);
         if (normalized is "50x25" or "50x25mm") return "50x25";
         if (normalized is "50x30" or "50x30mm") return "50x30";
-        warnings.Add("Unknown tag size. Defaulted to 50x30 mm.");
+        if (normalized is "50x50" or "50x50mm") return "50x50";
+        if (normalized.Length != 0) warnings.Add("Unknown tag size. Defaulted to 50x30 mm.");
         return "50x30";
     }
 
@@ -286,9 +319,9 @@ public static class PriceTagEndpoints
         return normalized == "tspl" ? "tspl" : "browser";
     }
 
-    private static string BuildTspl(string labelSize, IReadOnlyList<PriceTagLabelDto> labels, string? storeName)
+    private static string BuildTspl(string labelSize, IReadOnlyList<PriceTagLabelDto> labels, string? storeName, bool royalwood)
     {
-        var height = labelSize == "50x25" ? 25 : 30;
+        var height = LabelHeight(labelSize);
         var sb = new StringBuilder();
         foreach (var label in labels)
         {
@@ -298,6 +331,13 @@ public static class PriceTagEndpoints
             sb.AppendLine("SPEED 4");
             sb.AppendLine("DIRECTION 1");
             sb.AppendLine("CLS");
+            if (royalwood)
+            {
+                AppendRoyalwoodTag(sb, label, height);
+                sb.AppendLine("PRINT 1,1");
+                continue;
+            }
+
             sb.AppendLine($"TEXT 16,8,\"2\",0,1,1,\"{Tspl(label.ProductName, 24)}\"");
             if (!string.IsNullOrWhiteSpace(label.Brand))
             {
@@ -315,6 +355,42 @@ public static class PriceTagEndpoints
             sb.AppendLine("PRINT 1,1");
         }
         return sb.ToString();
+    }
+
+    internal static int LabelHeight(string labelSize) => labelSize switch
+    {
+        "50x25" => 25,
+        "50x50" => 50,
+        _ => 30
+    };
+
+    private static void AppendRoyalwoodTag(StringBuilder sb, PriceTagLabelDto label, int height)
+    {
+        var heading = Tspl($"Royalwood {label.Category}".Trim(), 27);
+        var name = Tspl(label.ProductName, 48);
+        if (name.StartsWith("RW", StringComparison.OrdinalIgnoreCase) && name.Length > 2 && name[2] != ' ')
+        {
+            name = "RW " + name[2..];
+        }
+
+        sb.AppendLine($"TEXT 12,{height * 8 - 20},\"2\",270,1,1,\"SAMRAT\"");
+        sb.AppendLine($"BAR 38,12,2,{height * 8 - 24}");
+        sb.AppendLine($"TEXT {Math.Max(52, 384 - heading.Length * 12)},10,\"2\",0,1,1,\"{heading}\"");
+        const int nameColumns = 28;
+        sb.AppendLine($"TEXT 52,32,\"2\",0,1,1,\"{name[..Math.Min(nameColumns, name.Length)]}\"");
+        if (name.Length > nameColumns)
+        {
+            sb.AppendLine($"TEXT 52,52,\"2\",0,1,1,\"{name[nameColumns..]}\"");
+        }
+
+        sb.AppendLine($"TEXT 52,75,\"2\",0,1,1,\"{Tspl(label.Colour, 14)}\"");
+        sb.AppendLine($"TEXT 236,75,\"2\",0,1,1,\"SIZE {Tspl(label.Size, 8)}\"");
+        sb.AppendLine($"TEXT 52,99,\"2\",0,1,1,\"Rs. {label.Mrp.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} /-\"");
+        var barcodeHeight = height switch { 25 => 49, 30 => 69, _ => 116 };
+        sb.AppendLine($"BARCODE 54,122,\"128\",{barcodeHeight},0,0,2,2,\"{label.Barcode}\"");
+        sb.AppendLine($"TEXT 54,{128 + barcodeHeight},\"2\",0,1,1,\"{label.Barcode}\"");
+        if (height >= 30)
+            sb.AppendLine($"TEXT 148,{151 + barcodeHeight},\"1\",0,1,1,\"Made In India\"");
     }
 
     private static string Tspl(string? value, int max)

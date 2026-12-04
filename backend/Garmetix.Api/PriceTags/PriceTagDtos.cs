@@ -30,7 +30,8 @@ public sealed record PriceTagRequest(
     string LabelSize,
     string PrinterLanguage,
     string StoreName,
-    IReadOnlyList<PriceTagRequestRow> Rows);
+    IReadOnlyList<PriceTagRequestRow> Rows,
+    string? Layout = null);
 
 public sealed record PriceTagRequestRow(
     Guid? StockId,
@@ -40,7 +41,10 @@ public sealed record PriceTagRequestRow(
     string? HsnCode,
     string? Brand,
     decimal Mrp,
-    decimal Copies);
+    decimal Copies,
+    string? Colour = null,
+    string? Size = null,
+    string? Category = null);
 
 public sealed record PriceTagPreviewDto(
     string LabelSize,
@@ -56,4 +60,7 @@ public sealed record PriceTagLabelDto(
     string? HsnCode,
     string? Brand,
     decimal Mrp,
-    int CopyNumber);
+    int CopyNumber,
+    string? Colour = null,
+    string? Size = null,
+    string? Category = null);

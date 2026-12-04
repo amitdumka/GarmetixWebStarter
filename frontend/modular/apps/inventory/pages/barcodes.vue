@@ -45,28 +45,45 @@
         </div>
 
         <div v-else class="mt-4 space-y-3">
-          <div v-for="(item, index) in queue" :key="`${item.stockId}-${index}`" class="flex items-center justify-between gap-2 rounded-lg border border-default p-2">
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-sm font-medium">{{ item.productName }}</p>
-              <p class="truncate text-xs text-muted">{{ item.barcode }} - {{ formatIndianMoney(item.mrp) }}</p>
+          <div v-for="(item, index) in queue" :key="item.queueId" class="space-y-2 rounded-lg border border-default p-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0 flex-1">
+                <p class="truncate text-sm font-medium">{{ item.productName }}</p>
+                <p class="truncate text-xs text-muted">{{ item.barcode }} - {{ formatIndianMoney(item.mrp) }}</p>
+              </div>
+              <div class="flex shrink-0 items-center gap-2">
+                <UInput v-model.number="item.copies" aria-label="Copies" type="number" min="1" class="w-16" size="sm" />
+                <UButton icon="i-lucide-trash-2" aria-label="Remove label" size="xs" color="error" variant="ghost" @click="removeFromQueue(index)" />
+              </div>
             </div>
-            <div class="flex shrink-0 items-center gap-2">
-              <UInput v-model.number="item.copies" type="number" min="1" class="w-16" size="sm" />
-              <UButton icon="i-lucide-trash-2" size="xs" color="error" variant="ghost" @click="removeFromQueue(index)" />
+            <div v-if="tagLayout === 'royalwood'" class="grid grid-cols-2 gap-2">
+              <UFormField label="Colour">
+                <UInput v-model="item.colour" maxlength="14" size="sm" />
+              </UFormField>
+              <UFormField label="Size">
+                <UInput v-model="item.size" maxlength="8" size="sm" />
+              </UFormField>
+              <UButton class="col-span-2 justify-self-start" icon="i-lucide-plus" size="xs" variant="ghost" @click="addVariant(item, index)">Add colour or size</UButton>
             </div>
           </div>
 
           <div class="space-y-3 border-t border-default pt-3">
+            <label class="space-y-1 text-sm">
+              <span class="text-muted">Tag layout</span>
+              <USelect v-model="tagLayout" :items="tagLayoutItems" class="w-full" />
+            </label>
             <label class="space-y-1 text-sm">
               <span class="text-muted">Label size</span>
               <USelect v-model="labelSize" :items="labelSizeItems" class="w-full" />
             </label>
             <label class="space-y-1 text-sm">
               <span class="text-muted">Print mode</span>
-              <USelect v-model="printMode" :items="printModeItems" class="w-full" />
+              <USelect v-model="printMode" :items="activePrintModes" class="w-full" />
             </label>
-            <UButton icon="i-lucide-printer" color="primary" block :loading="printing" @click="printLabels">
-              Print {{ totalCopies }} Label(s)
+            <p v-if="printMode === 'weprint'" class="text-xs text-muted">Import the CSV into WePrint, then bind Barcode to a Code 128 barcode field.</p>
+            <p v-if="printMode === 'browser'" class="text-xs text-muted">In the PDF print dialog, select LD0801 Label Printer, the matching roll size, and Actual size.</p>
+            <UButton icon="i-lucide-printer" color="primary" block :loading="printing" :disabled="missingRoyalwoodVariant" @click="printLabels">
+              {{ printMode === 'browser' ? 'Print' : 'Download' }} {{ totalCopies }} Label(s)
             </UButton>
           </div>
         </div>
@@ -82,17 +99,21 @@ import { readNumber, readText, toRows, type ApiRecord, useAdminApiClient } from 
 useHead({ title: 'Barcodes - Garmetix Inventory' })
 
 interface QueueItem {
+  queueId: number
   stockId: string
   productId: string
   productName: string
   barcode: string
   hsnCode: string
   brand: string
+  category: string
+  colour: string
+  size: string
   mrp: number
   copies: number
 }
 
-const { get, post } = useAdminApiClient()
+const { get, post, postFile } = useAdminApiClient()
 const search = ref('')
 const loading = ref(false)
 const printing = ref(false)
@@ -101,17 +122,32 @@ const message = ref('')
 const warnings = ref<string[]>([])
 const products = ref<ApiRecord[]>([])
 const queue = ref<QueueItem[]>([])
+let nextQueueId = 0
 const labelSize = ref('50x30')
 const printMode = ref('browser')
+const tagLayout = ref('standard')
+
+const tagLayoutItems = [
+  { label: 'Standard', value: 'standard' },
+  { label: 'Royalwood Colour and Size', value: 'royalwood' }
+]
 
 const labelSizeItems = [
   { label: '50x30 mm', value: '50x30' },
-  { label: '50x25 mm', value: '50x25' }
+  { label: '50x25 mm', value: '50x25' },
+  { label: '50x50 mm', value: '50x50' }
 ]
 const printModeItems = [
-  { label: 'Browser Print', value: 'browser' },
+  { label: 'Print via Windows (USB)', value: 'browser' },
+  { label: 'Download PDF', value: 'pdf' },
   { label: 'TSPL Download', value: 'tspl' }
 ]
+const royalwoodPrintModes = [
+  ...printModeItems,
+  { label: 'WePrint / Seznik (CSV)', value: 'weprint' }
+]
+const activePrintModes = computed(() => tagLayout.value === 'royalwood' ? royalwoodPrintModes : printModeItems)
+watch(tagLayout, () => { if (!activePrintModes.value.some(mode => mode.value === printMode.value)) printMode.value = 'browser' })
 
 const searchRows = computed(() => products.value.map(item => ({
   id: readText(item, ['stockId'], ''),
@@ -126,6 +162,7 @@ const searchColumns = [
 ]
 
 const totalCopies = computed(() => queue.value.reduce((sum, item) => sum + (Number(item.copies) || 1), 0))
+const missingRoyalwoodVariant = computed(() => tagLayout.value === 'royalwood' && queue.value.some(item => !item.colour.trim() || !item.size.trim()))
 
 async function searchProducts() {
   if (!search.value.trim()) return
@@ -151,16 +188,24 @@ function addToQueue(row: { id: string, name: string, barcode: string, mrp: strin
   }
 
   queue.value.push({
+    queueId: nextQueueId++,
     stockId: readText(source, ['stockId'], ''),
     productId: readText(source, ['productId'], ''),
     productName: readText(source, ['productName']),
     barcode: readText(source, ['barcode']),
     hsnCode: readText(source, ['hsnCode'], ''),
     brand: readText(source, ['brand'], ''),
+    category: readText(source, ['categoryName'], ''),
+    colour: '',
+    size: '',
     mrp: readNumber(source, ['mrp']),
     copies: 1
   })
   message.value = `${readText(source, ['productName'])} added to print queue.`
+}
+
+function addVariant(item: QueueItem, index: number) {
+  queue.value.splice(index + 1, 0, { ...item, queueId: nextQueueId++, colour: '', size: '', copies: 1 })
 }
 
 function removeFromQueue(index: number) {
@@ -168,15 +213,18 @@ function removeFromQueue(index: number) {
 }
 
 async function printLabels() {
-  if (queue.value.length === 0) return
+  if (queue.value.length === 0 || missingRoyalwoodVariant.value) return
+  const printWindow = printMode.value === 'browser' ? window.open('', '_blank') : null
   printing.value = true
   error.value = ''
   message.value = ''
   warnings.value = []
   try {
+    const printerLanguage = printMode.value === 'weprint' ? 'browser' : printMode.value
     const payload = {
       labelSize: labelSize.value,
-      printerLanguage: printMode.value,
+      printerLanguage,
+      layout: tagLayout.value,
       storeName: 'Garmetix',
       rows: queue.value.map(item => ({
         stockId: item.stockId || null,
@@ -185,31 +233,75 @@ async function printLabels() {
         barcode: item.barcode,
         hsnCode: item.hsnCode || null,
         brand: item.brand || null,
+        category: item.category || null,
+        colour: item.colour || null,
+        size: item.size || null,
         mrp: item.mrp,
         copies: Number(item.copies) || 1
       }))
+    }
+
+    if (printMode.value === 'browser' || printMode.value === 'pdf') {
+      const pdf = await postFile('price-tags/pdf', payload)
+      if (printWindow && !printWindow.closed) {
+        const url = URL.createObjectURL(pdf)
+        printWindow.opener = null
+        printWindow.location.replace(url)
+        const cleanup = window.setInterval(() => {
+          if (!printWindow.closed) return
+          window.clearInterval(cleanup)
+          URL.revokeObjectURL(url)
+        }, 2000)
+        message.value = 'Labels opened in the PDF viewer. Select Print and choose LD0801 Label Printer.'
+      } else {
+        downloadFile(pdf, `price-tags-${labelSize.value}.pdf`)
+        message.value = 'Label PDF downloaded.'
+      }
+      return
     }
 
     const res = await post<ApiRecord>('price-tags/prepare', payload)
     warnings.value = (res.warnings as string[] | undefined) ?? []
     message.value = `Prepared ${readNumber(res, ['labelCount'])} label(s).`
 
-    if (printMode.value === 'tspl') {
-      const commands = readText(res, ['thermalCommands'], '')
-      if (commands) {
-        const blob = new Blob([commands], { type: 'text/plain' })
-        const url = URL.createObjectURL(blob)
-        const anchor = document.createElement('a')
-        anchor.href = url
-        anchor.download = 'tags.prn'
-        anchor.click()
-        URL.revokeObjectURL(url)
+    if (printMode.value === 'weprint') {
+      const labels = toRows(res.labels)
+      if (labels.length) {
+        const columns = ['Side Text', 'Heading', 'Item Name', 'Barcode', 'Colour', 'Size', 'Price']
+        const records = labels.map(label => [
+          'SAMRAT', `Royalwood ${readText(label, ['category'], '')}`.trim(),
+          readText(label, ['productName'], '').replace(/^RW(?=\S)/i, 'RW '),
+          readText(label, ['barcode'], ''), readText(label, ['colour'], ''),
+          `SIZE ${readText(label, ['size'], '')}`, `Rs. ${readNumber(label, ['mrp'])} /-`
+        ])
+        const csv = [columns, ...records].map(row => row.map(value => {
+          const safeValue = /^[=+\-@]/.test(value) ? `'${value}` : value
+          return `"${safeValue.replaceAll('"', '""')}"`
+        }).join(',')).join('\r\n')
+        downloadLabels(csv, `royalwood-weprint-${labelSize.value}.csv`, 'text/csv;charset=utf-8')
       }
+    } else if (printerLanguage === 'tspl') {
+      const commands = readText(res, ['thermalCommands'], '')
+      if (commands) downloadLabels(commands, 'tags.prn', 'text/plain')
     }
   } catch (caught) {
+    printWindow?.close()
     error.value = caught instanceof Error ? caught.message : 'Print failed.'
   } finally {
     printing.value = false
   }
+}
+
+function downloadLabels(contents: string, filename: string, type: string) {
+  downloadFile(new Blob([contents], { type }), filename)
+}
+
+function downloadFile(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  anchor.click()
+  URL.revokeObjectURL(url)
 }
 </script>
