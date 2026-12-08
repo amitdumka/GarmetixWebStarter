@@ -43,10 +43,25 @@
           <h3 class="garmetix-panel-title">Product Register</h3>
           <p class="garmetix-panel-subtitle">{{ products.length }} row(s) shown</p>
         </div>
-        <div class="flex flex-col gap-2 sm:flex-row">
-          <UInput v-model="search" icon="i-lucide-search" placeholder="Search by name or barcode..." class="sm:w-64" @keyup.enter="fetchProducts" />
-          <USelect v-model="categoryFilter" :items="categorySelectItems" placeholder="All categories" class="sm:w-48" @update:model-value="fetchProducts" />
-          <USelect v-model="brandFilter" :items="brandSelectItems" placeholder="All brands" class="sm:w-48" @update:model-value="fetchProducts" />
+      </div>
+
+      <div class="mb-3 space-y-3">
+        <label class="block space-y-1 text-sm">
+          <span class="text-muted">Search <span class="text-xs">(type at least {{ MIN_SEARCH_CHARACTERS }} characters; name, barcode)</span></span>
+          <UInput v-model="search" icon="i-lucide-search" placeholder="Search by name or barcode..." class="w-full" @keyup.enter="searchNow" />
+        </label>
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label class="space-y-1 text-sm">
+            <span class="text-muted">Category</span>
+            <USelect :model-value="toSelectValue(categoryFilter)" :items="categorySelectItems" class="w-full" @update:model-value="categoryFilter = fromSelectValue($event)" />
+          </label>
+          <label class="space-y-1 text-sm">
+            <span class="text-muted">Brand</span>
+            <USelect :model-value="toSelectValue(brandFilter)" :items="brandSelectItems" class="w-full" @update:model-value="brandFilter = fromSelectValue($event)" />
+          </label>
+          <div class="flex items-end">
+            <UButton icon="i-lucide-x" color="neutral" variant="ghost" :disabled="!search && !categoryFilter && !brandFilter" @click="clearFilters">Clear Filters</UButton>
+          </div>
         </div>
       </div>
 
@@ -145,7 +160,7 @@
 </template>
 
 <script setup lang="ts">
-import { formatIndianMoney } from '@garmetix/shared-utils'
+import { formatIndianMoney, fromSelectValue, NO_SELECTION, toSelectValue } from '@garmetix/shared-utils'
 import { readNumber, readText, toRows, type ApiRecord, useAdminApiClient } from '../utils/admin-api'
 
 useHead({ title: 'Products - Garmetix Inventory' })
@@ -278,12 +293,12 @@ const companies = ref<ApiRecord[]>([])
 const stores = ref<ApiRecord[]>([])
 
 const categorySelectItems = computed(() => [
-  { label: 'All categories', value: '' },
+  { label: 'All categories', value: NO_SELECTION },
   ...categories.value.map(item => ({ label: readText(item, ['name']), value: readText(item, ['id'], '') }))
 ])
 const categoryFormItems = computed(() => categories.value.map(item => ({ label: readText(item, ['name']), value: readText(item, ['id'], '') })))
 const brandSelectItems = computed(() => [
-  { label: 'All brands', value: '' },
+  { label: 'All brands', value: NO_SELECTION },
   ...brands.value.map(name => ({ label: name, value: name }))
 ])
 const taxSelectItems = computed(() => taxes.value.map(item => ({ label: `${readText(item, ['name'])} (${readNumber(item, ['rate'])}%)`, value: readText(item, ['id'], '') })))
@@ -328,7 +343,7 @@ async function fetchProducts() {
     const res = await get<ApiRecord>('inventory/product-master/paged', {
       page: page.value,
       pageSize: pageSize.value,
-      q: search.value.trim() || undefined,
+      q: searchReady(search.value) ? search.value.trim() || undefined : undefined,
       categoryId: categoryFilter.value || undefined,
       brand: brandFilter.value || undefined
     })
@@ -347,6 +362,39 @@ async function fetchProducts() {
 function goToPage(next: number) {
   page.value = Math.max(1, next)
   fetchProducts()
+}
+
+// The search waits for MIN_SEARCH_CHARACTERS characters (an empty box clears it) and the text stays in the box.
+const MIN_SEARCH_CHARACTERS = 3
+let searchTimer: ReturnType<typeof setTimeout> | null = null
+let searchedText = ''
+function searchReady(text: string) {
+  const trimmed = text.trim()
+  return trimmed.length === 0 || trimmed.length >= MIN_SEARCH_CHARACTERS
+}
+
+function searchNow() {
+  if (searchTimer) clearTimeout(searchTimer)
+  if (!searchReady(search.value)) return
+  searchedText = search.value.trim()
+  goToPage(1)
+}
+
+watch(search, (value) => {
+  if (searchTimer) clearTimeout(searchTimer)
+  if (!searchReady(value) || value.trim() === searchedText) return
+  searchTimer = setTimeout(searchNow, 400)
+})
+
+// Changing a filter goes back to the first page.
+watch([categoryFilter, brandFilter], () => goToPage(1))
+
+function clearFilters() {
+  search.value = ''
+  searchedText = ''
+  categoryFilter.value = ''
+  brandFilter.value = ''
+  goToPage(1)
 }
 
 function resolveScope() {

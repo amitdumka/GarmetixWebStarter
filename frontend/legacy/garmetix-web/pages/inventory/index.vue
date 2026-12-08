@@ -323,7 +323,7 @@ async function refresh() {
       pageSize: String(productPageSize.value),
       stockMode: stockModeFilter.value
     })
-    if (search.value.trim()) query.set('q', search.value.trim())
+    if (search.value.trim() && searchReady(search.value)) query.set('q', search.value.trim())
     if (categoryFilter.value !== 'all') query.set('categoryId', categoryFilter.value)
     if (subCategoryFilter.value !== 'all') query.set('subCategoryId', subCategoryFilter.value)
     if (brandFilter.value !== 'all') query.set('brand', brandFilter.value)
@@ -501,10 +501,26 @@ watch(productPage, () => {
   refresh()
 })
 
+// The search waits for MIN_SEARCH_CHARACTERS characters (an empty box clears it) and the text stays in the box.
+const MIN_SEARCH_CHARACTERS = 3
 let inventorySearchTimer: ReturnType<typeof setTimeout> | null = null
-watch(search, () => {
+let searchedText = ''
+function searchReady(text: string) {
+  const trimmed = text.trim()
+  return trimmed.length === 0 || trimmed.length >= MIN_SEARCH_CHARACTERS
+}
+
+function searchNow() {
   if (inventorySearchTimer) clearTimeout(inventorySearchTimer)
-  inventorySearchTimer = setTimeout(() => resetProductPageAndRefresh(), 350)
+  if (!searchReady(search.value)) return
+  searchedText = search.value.trim()
+  resetProductPageAndRefresh()
+}
+
+watch(search, (value) => {
+  if (inventorySearchTimer) clearTimeout(inventorySearchTimer)
+  if (!searchReady(value) || value.trim() === searchedText) return
+  inventorySearchTimer = setTimeout(searchNow, 400)
 })
 
 watch(categoryFilter, () => {
@@ -586,30 +602,36 @@ onMounted(async () => {
             <UBadge color="neutral" variant="subtle">{{ productPageFrom }}-{{ productPageTo }} of {{ productTotal }}</UBadge>
         </template>
 
-        <UiCrudToolbar
-          v-model:search="search"
-          search-placeholder="Search product, barcode, HSN, category, brand, style, color, size"
-          :loading="loading"
-          refresh-label="Sync"
-          create-label="New Product"
-          @refresh="refresh"
-          @create="startCreate"
-        >
-          <template #filters>
-            <USelect v-model="stockModeFilter" :items="stockModeOptions" class="min-w-36" aria-label="Stock mode" />
-            <USelect v-model="categoryFilter" :items="inventoryCategoryFilterOptions" class="min-w-40" aria-label="Category filter" />
-            <USelect v-model="subCategoryFilter" :items="inventorySubCategoryFilterOptions" class="min-w-40" aria-label="Sub-category filter" />
-            <USelect v-model="brandFilter" :items="inventoryBrandFilterOptions" class="min-w-36" aria-label="Brand filter" />
-            <USelect v-model="vendorFilter" :items="inventoryVendorFilterOptions" class="min-w-40" aria-label="Vendor filter" />
-            <USelect v-model="colorFilter" :items="inventoryColorFilterOptions" class="min-w-32" aria-label="Color filter" />
-            <USelect v-model="sizeFilter" :items="inventorySizeFilterOptions" class="min-w-32" aria-label="Size filter" />
-            <USelect v-model="ageFilter" :items="ageOptions" class="min-w-40" aria-label="Age filter" />
-            <USelect v-model="healthFilter" :items="healthOptions" class="min-w-40" aria-label="Stock quality filter" />
-            <UInput v-model="minStockFilter" type="number" min="0" class="w-24" placeholder="Min" aria-label="Minimum stock" />
-            <UInput v-model="maxStockFilter" type="number" min="0" class="w-24" placeholder="Max" aria-label="Maximum stock" />
-            <USelect v-model="productPageSize" :items="pageSizeOptions" class="min-w-32" aria-label="Page size" />
-          </template>
-        </UiCrudToolbar>
+        <div class="mb-4 space-y-3">
+          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(16rem,2fr)_repeat(5,minmax(0,1fr))]">
+            <UInput
+              v-model="search"
+              icon="i-lucide-search"
+              class="w-full"
+              :placeholder="`Search product, barcode, HSN, category, brand, style, color, size (min ${MIN_SEARCH_CHARACTERS} characters)`"
+              aria-label="Search products"
+              @keyup.enter="searchNow"
+            />
+            <USelect v-model="stockModeFilter" :items="stockModeOptions" class="w-full" aria-label="Stock mode" />
+            <USelect v-model="categoryFilter" :items="inventoryCategoryFilterOptions" class="w-full" aria-label="Category filter" />
+            <USelect v-model="subCategoryFilter" :items="inventorySubCategoryFilterOptions" class="w-full" aria-label="Sub-category filter" />
+            <USelect v-model="brandFilter" :items="inventoryBrandFilterOptions" class="w-full" aria-label="Brand filter" />
+            <USelect v-model="vendorFilter" :items="inventoryVendorFilterOptions" class="w-full" aria-label="Vendor filter" />
+          </div>
+          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-[repeat(7,minmax(0,1fr))_auto]">
+            <USelect v-model="colorFilter" :items="inventoryColorFilterOptions" class="w-full" aria-label="Color filter" />
+            <USelect v-model="sizeFilter" :items="inventorySizeFilterOptions" class="w-full" aria-label="Size filter" />
+            <USelect v-model="ageFilter" :items="ageOptions" class="w-full" aria-label="Age filter" />
+            <USelect v-model="healthFilter" :items="healthOptions" class="w-full" aria-label="Stock quality filter" />
+            <UInput v-model="minStockFilter" type="number" min="0" class="w-full" placeholder="Min stock" aria-label="Minimum stock" />
+            <UInput v-model="maxStockFilter" type="number" min="0" class="w-full" placeholder="Max stock" aria-label="Maximum stock" />
+            <USelect v-model="productPageSize" :items="pageSizeOptions" class="w-full" aria-label="Page size" />
+            <div class="flex gap-2">
+              <UButton color="neutral" variant="subtle" icon="i-lucide-refresh-cw" label="Sync" :loading="loading" @click="refresh" />
+              <UButton icon="i-lucide-plus" label="New Product" @click="startCreate" />
+            </div>
+          </div>
+        </div>
 
         <UTable
           v-if="filteredRows.length"

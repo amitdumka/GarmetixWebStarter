@@ -410,6 +410,8 @@ public static class StockReportEndpoints
         GarmetixDbContext db,
         StockLedgerService stockLedger,
         Guid? storeId,
+        Guid? categoryId,
+        string? brand,
         DateTime? from,
         DateTime? to,
         string? search,
@@ -431,6 +433,21 @@ public static class StockReportEndpoints
         if (storeId.HasValue)
         {
             stocksQuery = stocksQuery.Where(stock => stock.StoreId == storeId.Value);
+        }
+
+        if (categoryId.HasValue)
+        {
+            stocksQuery = stocksQuery.Where(stock => stock.Product != null && stock.Product.ProductCategoryId == categoryId.Value);
+        }
+
+        var brandName = brand?.Trim();
+        if (!string.IsNullOrWhiteSpace(brandName))
+        {
+            var brandProductIds = await WorkspaceScope.ApplyTo(db.ProductDetails.AsNoTracking(), context)
+                .Where(detail => detail.Brand != null && detail.Brand.ToLower() == brandName.ToLower())
+                .Select(detail => detail.ProductId)
+                .ToListAsync(cancellationToken);
+            stocksQuery = stocksQuery.Where(stock => brandProductIds.Contains(stock.ProductId));
         }
 
         var term = search?.Trim();

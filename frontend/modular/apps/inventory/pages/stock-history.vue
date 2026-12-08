@@ -43,28 +43,40 @@
       </UCard>
     </section>
 
-    <section class="garmetix-section-card">
-      <div class="flex flex-wrap items-end gap-3">
+    <section class="garmetix-section-card space-y-3">
+      <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <label class="space-y-1 text-sm">
           <span class="text-muted">Store</span>
-          <USelect v-model="storeId" :items="storeItems" class="w-52" />
+          <USelect v-model="storeId" :items="storeItems" class="w-full" />
+        </label>
+        <label class="space-y-1 text-sm">
+          <span class="text-muted">Category</span>
+          <USelect v-model="categoryId" :items="categoryItems" class="w-full" />
+        </label>
+        <label class="space-y-1 text-sm">
+          <span class="text-muted">Brand</span>
+          <USelect v-model="brandName" :items="brandItems" class="w-full" />
         </label>
         <label class="space-y-1 text-sm">
           <span class="text-muted">From</span>
-          <UInput v-model="fromDate" type="date" class="w-40" />
+          <UInput v-model="fromDate" type="date" class="w-full" />
         </label>
         <label class="space-y-1 text-sm">
           <span class="text-muted">To</span>
-          <UInput v-model="toDate" type="date" class="w-40" />
+          <UInput v-model="toDate" type="date" class="w-full" />
         </label>
-        <label class="min-w-60 flex-1 space-y-1 text-sm">
-          <span class="text-muted">Search</span>
-          <UInput v-model="search" icon="i-lucide-search" placeholder="Product name or barcode" @keyup.enter="applyFilters" />
-        </label>
-        <UButton icon="i-lucide-filter" color="primary" variant="soft" :loading="loading" @click="applyFilters">Apply</UButton>
-        <UButton icon="i-lucide-x" color="neutral" variant="ghost" @click="clearFilters">Clear</UButton>
       </div>
-      <p class="mt-2 text-xs text-muted">
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
+        <label class="min-w-0 flex-1 space-y-1 text-sm">
+          <span class="text-muted">Search <span class="text-xs">(type at least {{ MIN_SEARCH_CHARACTERS }} characters)</span></span>
+          <UInput v-model="search" icon="i-lucide-search" placeholder="Product name or barcode" class="w-full" @keyup.enter="searchNow" />
+        </label>
+        <div class="flex gap-2">
+          <UButton icon="i-lucide-filter" color="primary" variant="soft" :loading="loading" @click="applyFilters">Apply</UButton>
+          <UButton icon="i-lucide-x" color="neutral" variant="ghost" @click="clearFilters">Clear</UButton>
+        </div>
+      </div>
+      <p class="text-xs text-muted">
         With no dates this is the whole history. With dates, "Opening" is the stock already held on the From date.
       </p>
     </section>
@@ -220,13 +232,17 @@ const columns = [
   { key: 'stockValue', label: 'Stock Value', numeric: true, sort: 'stockvalue' },
   { key: 'profit', label: 'Profit / Loss', numeric: true, sort: 'profit' }
 ]
-const pageSizeItems = [{ label: '25 rows', value: 25 }, { label: '50 rows', value: 50 }, { label: '100 rows', value: 100 }, { label: '200 rows', value: 200 }]
+const pageSizeItems = [{ label: '10 rows', value: 10 }, { label: '25 rows', value: 25 }, { label: '50 rows', value: 50 }, { label: '100 rows', value: 100 }, { label: '200 rows', value: 200 }]
 
 const loading = ref(true)
 const error = ref('')
 const data = ref<ApiRecord | null>(null)
 const stores = ref<ApiRecord[]>([])
 const storeId = ref('all')
+const categoryId = ref('all')
+const brandName = ref('all')
+const categories = ref<ApiRecord[]>([])
+const brands = ref<string[]>([])
 const fromDate = ref('')
 const toDate = ref('')
 const search = ref('')
@@ -235,6 +251,8 @@ const descending = ref(false)
 const page = ref(1)
 const pageSize = ref(50)
 
+const categoryItems = computed(() => [{ label: 'All Categories', value: 'all' }, ...categories.value.map(item => ({ label: readText(item, ['name']), value: readText(item, ['id'], '') }))])
+const brandItems = computed(() => [{ label: 'All Brands', value: 'all' }, ...brands.value.map(name => ({ label: name, value: name }))])
 const storeItems = computed(() => [{ label: 'All Stores', value: 'all' }, ...stores.value.map(item => ({ label: readText(item, ['name']), value: readText(item, ['id'], '') }))])
 
 const rows = computed<ListRow[]>(() => toRows(data.value?.rows).map(item => ({
@@ -277,9 +295,11 @@ function formatDate(value: unknown) {
 function query() {
   return {
     storeId: storeId.value === 'all' ? undefined : storeId.value,
+    categoryId: categoryId.value === 'all' ? undefined : categoryId.value,
+    brand: brandName.value === 'all' ? undefined : brandName.value,
     from: fromDate.value || undefined,
     to: toDate.value || undefined,
-    search: search.value.trim() || undefined,
+    search: searchReady(search.value) ? search.value.trim() || undefined : undefined,
     sort: sort.value,
     descending: descending.value,
     page: page.value,
@@ -311,6 +331,8 @@ function applyFilters() {
 
 function clearFilters() {
   storeId.value = 'all'
+  categoryId.value = 'all'
+  brandName.value = 'all'
   fromDate.value = ''
   toDate.value = ''
   search.value = ''
@@ -329,6 +351,31 @@ function sortBy(key: string) {
 }
 
 watch([page, pageSize], () => { void load() })
+
+// Store, category and brand apply as soon as they change.
+watch([storeId, categoryId, brandName], () => applyFilters())
+
+// The search waits for MIN_SEARCH_CHARACTERS characters (or an empty box, which clears it) and the text stays in the box.
+const MIN_SEARCH_CHARACTERS = 3
+let searchTimer: ReturnType<typeof setTimeout> | null = null
+let searchedText = ''
+function searchReady(text: string) {
+  const trimmed = text.trim()
+  return trimmed.length === 0 || trimmed.length >= MIN_SEARCH_CHARACTERS
+}
+
+function searchNow() {
+  if (searchTimer) clearTimeout(searchTimer)
+  if (!searchReady(search.value)) return
+  searchedText = search.value.trim()
+  applyFilters()
+}
+
+watch(search, (value) => {
+  if (searchTimer) clearTimeout(searchTimer)
+  if (!searchReady(value) || value.trim() === searchedText) return
+  searchTimer = setTimeout(searchNow, 400)
+})
 watch(pageSize, () => { page.value = 1 })
 
 // ---- one product's dated transactions
@@ -426,6 +473,14 @@ onMounted(async () => {
     stores.value = toRows(options?.stores)
   } catch {
     // The store filter is optional; the list still works without it.
+  }
+
+  try {
+    const productOptions = await get<ApiRecord>('inventory/product-master/options')
+    categories.value = toRows(productOptions?.categories)
+    brands.value = Array.isArray(productOptions?.brands) ? productOptions.brands as string[] : []
+  } catch {
+    // Category and brand filters are optional too.
   }
   await load()
 })
