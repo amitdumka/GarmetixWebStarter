@@ -138,11 +138,11 @@
         <UAlert v-if="detailError" color="error" variant="subtle" icon="i-lucide-triangle-alert" :description="detailError" class="mb-3" />
         <p v-if="detailLoading" class="text-sm text-muted">Loading transactions...</p>
         <div v-else-if="detail" class="space-y-4">
-          <div v-if="detailProduct" class="grid gap-3 sm:grid-cols-3">
+          <div v-if="detailProduct" class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <UCard :ui="{ body: 'p-3' }"><p class="text-xs text-muted">Purchased</p><p class="text-lg font-semibold">{{ qty(detailProduct.purchasedQuantity) }}</p><p class="text-xs text-muted">{{ money(detailProduct.purchaseValue) }}</p></UCard>
             <UCard :ui="{ body: 'p-3' }"><p class="text-xs text-muted">Sold</p><p class="text-lg font-semibold">{{ qty(detailProduct.soldQuantity) }}</p><p class="text-xs text-muted">{{ money(detailProduct.soldValue) }}</p></UCard>
             <UCard :ui="{ body: 'p-3' }"><p class="text-xs text-muted">Current Stock</p><p class="text-lg font-semibold">{{ qty(detailProduct.currentQuantity) }}</p><p class="text-xs text-muted">{{ money(detailProduct.stockValue) }} at cost</p></UCard>
-            <UCard :ui="{ body: 'p-3' }" class="sm:col-span-3"><p class="text-xs text-muted">Profit / Loss (sold value less stock cost of what was sold)</p><p class="text-lg font-semibold" :class="profitClass(detailProduct.profitOrLoss)">{{ money(detailProduct.profitOrLoss) }}</p></UCard>
+            <UCard :ui="{ body: 'p-3' }"><p class="text-xs text-muted">Profit / Loss</p><p class="text-lg font-semibold" :class="profitClass(detailProduct.profitOrLoss)">{{ money(detailProduct.profitOrLoss) }}</p><p class="text-xs text-muted">sold value less stock cost</p></UCard>
           </div>
 
           <details class="rounded-lg border border-default bg-muted/20 p-3 text-sm">
@@ -160,12 +160,47 @@
           <div class="flex flex-wrap items-center justify-between gap-2">
             <p class="text-sm text-muted">{{ detailRows.length }} transaction(s), {{ newestFirst ? 'newest' : 'oldest' }} first. Balance is the stock after each transaction. Click a document number to open it.</p>
             <div class="flex gap-2">
+              <UButton size="xs" :color="detailView === 'blocks' ? 'primary' : 'neutral'" variant="soft" icon="i-lucide-layout-list" @click="detailView = 'blocks'">Blocks</UButton>
+              <UButton size="xs" :color="detailView === 'table' ? 'primary' : 'neutral'" variant="soft" icon="i-lucide-table" @click="detailView = 'table'">Table</UButton>
               <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-arrow-down-up" @click="newestFirst = !newestFirst">Reverse order</UButton>
               <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-download" :disabled="!detailRows.length" @click="exportDetailCsv">Export CSV</UButton>
             </div>
           </div>
 
-          <div class="overflow-x-auto">
+          <div v-if="detailView === 'blocks'" class="space-y-3">
+            <p v-if="!detailRows.length" class="rounded-lg border border-default px-3 py-6 text-center text-sm text-muted">No transactions found.</p>
+            <article v-for="row in detailRows" :key="row.id" class="overflow-hidden rounded-lg border border-default">
+              <header class="flex flex-wrap items-center justify-between gap-2 border-b border-default bg-muted/30 px-3 py-2">
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <UBadge :color="row.color" variant="soft" size="sm">{{ row.label }}</UBadge>
+                  <span class="text-sm font-medium">{{ row.date }}</span>
+                  <button v-if="row.documentKind" type="button" class="inline-flex items-center gap-1 text-sm font-medium text-primary underline-offset-2 hover:underline" :title="`Open ${row.document}`" @click="openDocument(row)">
+                    <UIcon name="i-lucide-file-text" class="size-4" />{{ row.document }}
+                  </button>
+                  <span v-else class="text-sm text-muted">{{ row.document || 'No document' }}</span>
+                </div>
+                <div class="flex items-center gap-4 text-sm">
+                  <span v-if="row.qtyIn" class="text-success">In <b>{{ qty(row.qtyIn) }}</b></span>
+                  <span v-if="row.qtyOut" class="text-warning">Out <b>{{ qty(row.qtyOut) }}</b></span>
+                  <span>Balance <b>{{ qty(row.balance) }}</b></span>
+                </div>
+              </header>
+              <dl class="grid grid-cols-2 gap-x-4 gap-y-3 px-3 py-3 sm:grid-cols-4 lg:grid-cols-7">
+                <div><dt class="text-xs text-muted">MRP</dt><dd class="text-sm font-medium">{{ row.mrp ? money(row.mrp) : '-' }}</dd></div>
+                <div><dt class="text-xs text-muted">Rate</dt><dd class="text-sm font-medium">{{ row.rate === null ? '-' : money(row.rate) }}</dd></div>
+                <div><dt class="text-xs text-muted">Value</dt><dd class="text-sm font-semibold">{{ money(row.value) }}</dd></div>
+                <div><dt class="text-xs text-muted">Cost / unit</dt><dd class="text-sm font-medium">{{ money(row.stockCost) }}</dd></div>
+                <div><dt class="text-xs text-muted">Stock change</dt><dd class="text-sm font-medium" :class="row.stockChange < 0 ? 'text-error' : ''">{{ money(row.stockChange) }}</dd></div>
+                <div><dt class="text-xs text-muted">Stock value</dt><dd class="text-sm font-medium">{{ money(row.stockValue) }}</dd></div>
+                <div><dt class="text-xs text-muted">Profit / Loss</dt><dd class="text-sm font-semibold" :class="profitClass(row.profit)">{{ row.profit ? money(row.profit) : '-' }}</dd></div>
+              </dl>
+              <p v-if="row.note" class="flex items-start gap-2 border-t border-default bg-warning/10 px-3 py-2 text-xs text-warning">
+                <UIcon name="i-lucide-info" class="mt-0.5 size-4 shrink-0" />{{ row.note }}
+              </p>
+            </article>
+          </div>
+
+          <div v-else class="overflow-x-auto">
             <table class="min-w-full text-sm">
               <thead>
                 <tr class="border-b border-default text-left text-xs uppercase text-muted">
@@ -460,6 +495,7 @@ const detailError = ref('')
 const detail = ref<ApiRecord | null>(null)
 const detailProduct = ref<ListRow | null>(null)
 const newestFirst = ref(false)
+const detailView = ref<'blocks' | 'table'>('blocks')
 const detailTitle = computed(() => detailProduct.value ? `${detailProduct.value.productName} - transactions` : 'Transactions')
 
 const detailRows = computed(() => {
