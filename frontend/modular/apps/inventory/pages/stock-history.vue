@@ -515,9 +515,15 @@ const detailRows = computed(() => {
     const gap = Math.round((value - Math.abs(stockChange)) * 100) / 100
     let note = ''
     if (isPurchase && Math.abs(gap) >= 0.5) {
-      note = discount > 0.5
-        ? `${money(Math.abs(gap))} below invoice: stock is costed before the ${money(discount)} line discount.`
-        : `${money(Math.abs(gap))} ${gap < 0 ? 'below' : 'above'} invoice: the ledger used a different rate.`
+      const remarks = readText(item, ['remarks'], '')
+      const direction = gap < 0 ? 'more' : 'less'
+      if (/support|freight|transport/i.test(remarks)) {
+        note = `Stock cost is ${money(Math.abs(gap))} ${direction} than the invoice line: an extra support/freight amount was added to the stock cost when this purchase was loaded.`
+      } else if (discount > 0.5 && Math.abs(Math.abs(gap) - discount * quantityIn) < 1) {
+        note = `Stock cost is ${money(Math.abs(gap))} ${direction} than the invoice line because stock is costed before the ${money(discount)} per-unit discount.`
+      } else {
+        note = `Stock cost is ${money(Math.abs(gap))} ${direction} than the invoice line: the stock ledger holds a different cost per unit (${money(stockCost)}) than the invoice rate.`
+      }
     } else if (sales !== null && label === 'Sale') {
       note = `Leaves at cost; ${money(sales - Math.abs(stockChange))} is profit.`
     }
