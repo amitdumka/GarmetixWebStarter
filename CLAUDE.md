@@ -1,5 +1,9 @@
 Note: All Claude work and instruction log here. Full detail lives in `.claude/` (profile, environment, standing instructions, learnings, roadmap, todo, changelog) - this file is the short pointer/summary for Codex.
 
+## 2026-12-08 - Inventory: Stock / Product History page (not deployed)
+
+Inventory > Operations > Stock / Product History (`/stock-history`): one row per product with Opening, Purchased, Sold, Other, Current Stock, Purchase Value, Sold Value, Stock Value and Profit / Loss; filters for store, From/To dates and search; click a product for its dated transactions (in, out, balance after, rate, value, stock value after, profit on sale rows) with CSV export. Backend `GET /api/inventory/stock-reports/product-history`; the per-product `movement-history` gained a `storeId` filter, same-day ordering fix and sale cancellations counted as sale reversals. Purchased/Sold are net of returns and cancelled bills; values are invoice line amounts (GST-inclusive as billed); profit = sold value less the stock cost of what was sold. Verified on a throwaway local database against hand-worked totals. Also fixed: the newest GST migration (`AddGstProviderConfigJson`) stopped the API from starting on a brand-new database. Note: `frontend/modular/apps/*/.env` points dev servers at the production API; use a scratch dotenv (`nuxt dev --dotenv <file>`) to test locally.
+
 ## 2026-11-26 - EF migrations that never ran, and the stale model snapshot
 
 Backend only. Not deployed. **Rules for any schema change are now in `backend/Garmetix.Infrastructure/Data/Migrations/README.md`.**

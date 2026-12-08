@@ -88,3 +88,35 @@ public sealed record StockMovementHistoryRowDto(
     decimal InventoryValueBefore,
     decimal InventoryValueAfter,
     string? Remarks);
+
+public sealed record ProductHistoryRowDto(
+    Guid ProductId,
+    string ProductName,
+    string Barcode,
+    decimal OpeningQuantity,
+    decimal PurchasedQuantity,
+    decimal SoldQuantity,
+    decimal OtherQuantity,
+    decimal CurrentQuantity,
+    decimal PurchaseValue,
+    decimal SoldValue,
+    decimal CostOfGoodsSold,
+    decimal ProfitOrLoss,
+    decimal StockValue,
+    DateTime? LastMovementAt,
+    int MovementCount);
+
+public sealed record ProductHistoryListDto(
+    DateTime? From,
+    DateTime? To,
+    int Total,
+    int Page,
+    int PageSize,
+    decimal PurchasedQuantity,
+    decimal SoldQuantity,
+    decimal CurrentQuantity,
+    decimal PurchaseValue,
+    decimal SoldValue,
+    decimal ProfitOrLoss,
+    decimal StockValue,
+    IReadOnlyList<ProductHistoryRowDto> Rows);

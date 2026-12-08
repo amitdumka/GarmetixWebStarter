@@ -1,0 +1,432 @@
+<template>
+  <section class="garmetix-page-stack">
+    <div class="garmetix-dashboard-hero">
+      <div class="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div>
+          <p class="garmetix-kicker"><UIcon name="i-lucide-history" class="size-4" /> Inventory intelligence</p>
+          <h2 class="garmetix-dashboard-title">Stock / Product History</h2>
+          <p class="garmetix-dashboard-subtitle">
+            What was purchased, what was sold and what is in stock, product by product. Purchase and sold values are the invoice amounts
+            (net of returns and cancelled bills); profit or loss is the sold value less the stock cost of what was sold.
+            Click a product for its dated transactions.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <UButton icon="i-lucide-refresh-cw" color="neutral" variant="soft" :loading="loading" @click="load">Refresh</UButton>
+          <UButton icon="i-lucide-download" color="primary" variant="soft" :disabled="!rows.length" @click="exportListCsv">Export CSV</UButton>
+        </div>
+      </div>
+    </div>
+
+    <UAlert v-if="error" color="error" variant="subtle" icon="i-lucide-triangle-alert" :description="error" />
+
+    <section class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <UCard :ui="{ body: 'p-4' }">
+        <p class="text-xs font-medium uppercase text-muted">Purchased</p>
+        <p class="mt-1 text-xl font-semibold">{{ qty(readNumber(data, ['purchasedQuantity'])) }}</p>
+        <p class="mt-1 text-xs text-muted">{{ money(readNumber(data, ['purchaseValue'])) }}</p>
+      </UCard>
+      <UCard :ui="{ body: 'p-4' }">
+        <p class="text-xs font-medium uppercase text-muted">Sold</p>
+        <p class="mt-1 text-xl font-semibold">{{ qty(readNumber(data, ['soldQuantity'])) }}</p>
+        <p class="mt-1 text-xs text-muted">{{ money(readNumber(data, ['soldValue'])) }}</p>
+      </UCard>
+      <UCard :ui="{ body: 'p-4' }">
+        <p class="text-xs font-medium uppercase text-muted">Current Stock</p>
+        <p class="mt-1 text-xl font-semibold">{{ qty(readNumber(data, ['currentQuantity'])) }}</p>
+        <p class="mt-1 text-xs text-muted">{{ money(readNumber(data, ['stockValue'])) }} at cost</p>
+      </UCard>
+      <UCard :ui="{ body: 'p-4' }">
+        <p class="text-xs font-medium uppercase text-muted">Profit / Loss</p>
+        <p class="mt-1 text-xl font-semibold" :class="profitClass(readNumber(data, ['profitOrLoss']))">{{ money(readNumber(data, ['profitOrLoss'])) }}</p>
+        <p class="mt-1 text-xs text-muted">{{ readNumber(data, ['total']) }} product(s)</p>
+      </UCard>
+    </section>
+
+    <section class="garmetix-section-card">
+      <div class="flex flex-wrap items-end gap-3">
+        <label class="space-y-1 text-sm">
+          <span class="text-muted">Store</span>
+          <USelect v-model="storeId" :items="storeItems" class="w-52" />
+        </label>
+        <label class="space-y-1 text-sm">
+          <span class="text-muted">From</span>
+          <UInput v-model="fromDate" type="date" class="w-40" />
+        </label>
+        <label class="space-y-1 text-sm">
+          <span class="text-muted">To</span>
+          <UInput v-model="toDate" type="date" class="w-40" />
+        </label>
+        <label class="min-w-60 flex-1 space-y-1 text-sm">
+          <span class="text-muted">Search</span>
+          <UInput v-model="search" icon="i-lucide-search" placeholder="Product name or barcode" @keyup.enter="applyFilters" />
+        </label>
+        <UButton icon="i-lucide-filter" color="primary" variant="soft" :loading="loading" @click="applyFilters">Apply</UButton>
+        <UButton icon="i-lucide-x" color="neutral" variant="ghost" @click="clearFilters">Clear</UButton>
+      </div>
+      <p class="mt-2 text-xs text-muted">
+        With no dates this is the whole history. With dates, "Opening" is the stock already held on the From date.
+      </p>
+    </section>
+
+    <section class="garmetix-section-card">
+      <div class="overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead>
+            <tr class="border-b border-default text-left text-xs uppercase text-muted">
+              <th v-for="column in columns" :key="column.key" class="whitespace-nowrap px-3 py-2" :class="column.numeric ? 'text-right' : ''">
+                <button v-if="column.sort" type="button" class="inline-flex items-center gap-1 uppercase hover:text-highlighted" @click="sortBy(column.sort)">
+                  {{ column.label }}
+                  <UIcon v-if="sort === column.sort" :name="descending ? 'i-lucide-arrow-down' : 'i-lucide-arrow-up'" class="size-3" />
+                </button>
+                <span v-else>{{ column.label }}</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="!rows.length">
+              <td :colspan="columns.length" class="px-3 py-8 text-center text-muted">{{ loading ? 'Loading...' : 'No products match these filters.' }}</td>
+            </tr>
+            <tr
+              v-for="row in rows"
+              :key="row.productId"
+              class="cursor-pointer border-b border-default/60 hover:bg-muted/30"
+              tabindex="0"
+              @click="openDetail(row)"
+              @keyup.enter="openDetail(row)"
+            >
+              <td class="px-3 py-2 font-medium">{{ row.productName }}</td>
+              <td class="whitespace-nowrap px-3 py-2 text-muted">{{ row.barcode }}</td>
+              <td class="px-3 py-2 text-right">{{ qty(row.openingQuantity) }}</td>
+              <td class="px-3 py-2 text-right">{{ qty(row.purchasedQuantity) }}</td>
+              <td class="px-3 py-2 text-right">{{ qty(row.soldQuantity) }}</td>
+              <td class="px-3 py-2 text-right text-muted">{{ qty(row.otherQuantity) }}</td>
+              <td class="px-3 py-2 text-right font-semibold">{{ qty(row.currentQuantity) }}</td>
+              <td class="whitespace-nowrap px-3 py-2 text-right">{{ money(row.purchaseValue) }}</td>
+              <td class="whitespace-nowrap px-3 py-2 text-right">{{ money(row.soldValue) }}</td>
+              <td class="whitespace-nowrap px-3 py-2 text-right">{{ money(row.stockValue) }}</td>
+              <td class="whitespace-nowrap px-3 py-2 text-right font-semibold" :class="profitClass(row.profitOrLoss)">{{ money(row.profitOrLoss) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-if="total" class="mt-3 flex flex-col gap-2 text-sm text-muted sm:flex-row sm:items-center sm:justify-between">
+        <p>Showing {{ rows.length }} of {{ total }} product(s)</p>
+        <div class="flex items-center gap-2">
+          <USelect v-model="pageSize" :items="pageSizeItems" class="w-28" />
+          <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-chevron-left" :disabled="page <= 1" @click="page--">Prev</UButton>
+          <span>{{ page }} / {{ totalPages }}</span>
+          <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-chevron-right" :disabled="page >= totalPages" @click="page++">Next</UButton>
+        </div>
+      </div>
+    </section>
+
+    <USlideover v-model:open="detailOpen" :title="detailTitle" :ui="{ content: 'w-full max-w-5xl' }">
+      <template #body>
+        <UAlert v-if="detailError" color="error" variant="subtle" icon="i-lucide-triangle-alert" :description="detailError" class="mb-3" />
+        <p v-if="detailLoading" class="text-sm text-muted">Loading transactions...</p>
+        <div v-else-if="detail" class="space-y-4">
+          <div v-if="detailProduct" class="grid gap-3 sm:grid-cols-3">
+            <UCard :ui="{ body: 'p-3' }"><p class="text-xs text-muted">Purchased</p><p class="text-lg font-semibold">{{ qty(detailProduct.purchasedQuantity) }}</p><p class="text-xs text-muted">{{ money(detailProduct.purchaseValue) }}</p></UCard>
+            <UCard :ui="{ body: 'p-3' }"><p class="text-xs text-muted">Sold</p><p class="text-lg font-semibold">{{ qty(detailProduct.soldQuantity) }}</p><p class="text-xs text-muted">{{ money(detailProduct.soldValue) }}</p></UCard>
+            <UCard :ui="{ body: 'p-3' }"><p class="text-xs text-muted">Current Stock</p><p class="text-lg font-semibold">{{ qty(detailProduct.currentQuantity) }}</p><p class="text-xs text-muted">{{ money(detailProduct.stockValue) }} at cost</p></UCard>
+            <UCard :ui="{ body: 'p-3' }" class="sm:col-span-3"><p class="text-xs text-muted">Profit / Loss (sold value less stock cost of what was sold)</p><p class="text-lg font-semibold" :class="profitClass(detailProduct.profitOrLoss)">{{ money(detailProduct.profitOrLoss) }}</p></UCard>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="text-sm text-muted">{{ detailRows.length }} transaction(s), {{ newestFirst ? 'newest' : 'oldest' }} first. Balance is the stock after each transaction.</p>
+            <div class="flex gap-2">
+              <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-arrow-down-up" @click="newestFirst = !newestFirst">Reverse order</UButton>
+              <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-download" :disabled="!detailRows.length" @click="exportDetailCsv">Export CSV</UButton>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="min-w-full text-sm">
+              <thead>
+                <tr class="border-b border-default text-left text-xs uppercase text-muted">
+                  <th class="px-2 py-2">Date</th>
+                  <th class="px-2 py-2">Transaction</th>
+                  <th class="px-2 py-2">Document</th>
+                  <th class="px-2 py-2 text-right">In</th>
+                  <th class="px-2 py-2 text-right">Out</th>
+                  <th class="px-2 py-2 text-right">Balance</th>
+                  <th class="px-2 py-2 text-right">Rate</th>
+                  <th class="px-2 py-2 text-right">Value</th>
+                  <th class="px-2 py-2 text-right">Stock Value</th>
+                  <th class="px-2 py-2 text-right">Profit / Loss</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="!detailRows.length"><td colspan="10" class="px-2 py-6 text-center text-muted">No transactions found.</td></tr>
+                <tr v-for="row in detailRows" :key="row.id" class="border-b border-default/60">
+                  <td class="whitespace-nowrap px-2 py-2">{{ row.date }}</td>
+                  <td class="px-2 py-2"><UBadge :color="row.color" variant="soft" size="xs">{{ row.label }}</UBadge></td>
+                  <td class="whitespace-nowrap px-2 py-2 text-muted">{{ row.document }}</td>
+                  <td class="px-2 py-2 text-right">{{ row.qtyIn ? qty(row.qtyIn) : '' }}</td>
+                  <td class="px-2 py-2 text-right">{{ row.qtyOut ? qty(row.qtyOut) : '' }}</td>
+                  <td class="px-2 py-2 text-right font-semibold">{{ qty(row.balance) }}</td>
+                  <td class="whitespace-nowrap px-2 py-2 text-right">{{ row.rate === null ? '' : money(row.rate) }}</td>
+                  <td class="whitespace-nowrap px-2 py-2 text-right">{{ money(row.value) }}</td>
+                  <td class="whitespace-nowrap px-2 py-2 text-right text-muted">{{ money(row.stockValue) }}</td>
+                  <td class="whitespace-nowrap px-2 py-2 text-right" :class="profitClass(row.profit)">{{ row.profit ? money(row.profit) : '' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="text-xs text-muted">
+            Value is the invoice amount for purchases and sales, and the stock cost for other movements.
+            Profit / Loss shows on sale and sale-return rows only.
+          </p>
+        </div>
+      </template>
+    </USlideover>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { formatIndianMoney } from '@garmetix/shared-utils'
+import { readNumber, readText, toRows, type ApiRecord, useAdminApiClient } from '../utils/admin-api'
+
+useHead({ title: 'Stock / Product History - Garmetix Inventory' })
+
+const { get } = useAdminApiClient()
+
+interface ListRow {
+  productId: string
+  productName: string
+  barcode: string
+  openingQuantity: number
+  purchasedQuantity: number
+  soldQuantity: number
+  otherQuantity: number
+  currentQuantity: number
+  purchaseValue: number
+  soldValue: number
+  stockValue: number
+  profitOrLoss: number
+}
+
+const columns = [
+  { key: 'product', label: 'Product', sort: 'name' },
+  { key: 'barcode', label: 'Barcode' },
+  { key: 'opening', label: 'Opening', numeric: true },
+  { key: 'purchased', label: 'Purchased', numeric: true, sort: 'purchased' },
+  { key: 'sold', label: 'Sold', numeric: true, sort: 'sold' },
+  { key: 'other', label: 'Other', numeric: true },
+  { key: 'current', label: 'Current Stock', numeric: true, sort: 'current' },
+  { key: 'purchaseValue', label: 'Purchase Value', numeric: true, sort: 'purchasevalue' },
+  { key: 'soldValue', label: 'Sold Value', numeric: true, sort: 'soldvalue' },
+  { key: 'stockValue', label: 'Stock Value', numeric: true, sort: 'stockvalue' },
+  { key: 'profit', label: 'Profit / Loss', numeric: true, sort: 'profit' }
+]
+const pageSizeItems = [{ label: '25 rows', value: 25 }, { label: '50 rows', value: 50 }, { label: '100 rows', value: 100 }, { label: '200 rows', value: 200 }]
+
+const loading = ref(true)
+const error = ref('')
+const data = ref<ApiRecord | null>(null)
+const stores = ref<ApiRecord[]>([])
+const storeId = ref('all')
+const fromDate = ref('')
+const toDate = ref('')
+const search = ref('')
+const sort = ref('name')
+const descending = ref(false)
+const page = ref(1)
+const pageSize = ref(50)
+
+const storeItems = computed(() => [{ label: 'All Stores', value: 'all' }, ...stores.value.map(item => ({ label: readText(item, ['name']), value: readText(item, ['id'], '') }))])
+
+const rows = computed<ListRow[]>(() => toRows(data.value?.rows).map(item => ({
+  productId: readText(item, ['productId'], ''),
+  productName: readText(item, ['productName']),
+  barcode: readText(item, ['barcode']),
+  openingQuantity: readNumber(item, ['openingQuantity']),
+  purchasedQuantity: readNumber(item, ['purchasedQuantity']),
+  soldQuantity: readNumber(item, ['soldQuantity']),
+  otherQuantity: readNumber(item, ['otherQuantity']),
+  currentQuantity: readNumber(item, ['currentQuantity']),
+  purchaseValue: readNumber(item, ['purchaseValue']),
+  soldValue: readNumber(item, ['soldValue']),
+  stockValue: readNumber(item, ['stockValue']),
+  profitOrLoss: readNumber(item, ['profitOrLoss'])
+})))
+const total = computed(() => readNumber(data.value, ['total']))
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
+
+function money(value: number) {
+  return formatIndianMoney(value)
+}
+
+function qty(value: number) {
+  return Number.isInteger(value) ? String(value) : String(Math.round(value * 100) / 100)
+}
+
+function profitClass(value: number) {
+  if (value > 0) return 'text-success'
+  if (value < 0) return 'text-error'
+  return ''
+}
+
+function formatDate(value: unknown) {
+  const date = new Date(String(value ?? ''))
+  if (Number.isNaN(date.getTime())) return '-'
+  return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
+function query() {
+  return {
+    storeId: storeId.value === 'all' ? undefined : storeId.value,
+    from: fromDate.value || undefined,
+    to: toDate.value || undefined,
+    search: search.value.trim() || undefined,
+    sort: sort.value,
+    descending: descending.value,
+    page: page.value,
+    pageSize: pageSize.value
+  }
+}
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  try {
+    data.value = await get<ApiRecord>('inventory/stock-reports/product-history', query())
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : 'Unable to load product history.'
+  } finally {
+    loading.value = false
+  }
+}
+
+function applyFilters() {
+  if (fromDate.value && toDate.value && fromDate.value > toDate.value) {
+    error.value = 'The From date is after the To date.'
+    return
+  }
+
+  if (page.value !== 1) page.value = 1
+  else void load()
+}
+
+function clearFilters() {
+  storeId.value = 'all'
+  fromDate.value = ''
+  toDate.value = ''
+  search.value = ''
+  sort.value = 'name'
+  descending.value = false
+  applyFilters()
+}
+
+function sortBy(key: string) {
+  if (sort.value === key) descending.value = !descending.value
+  else {
+    sort.value = key
+    descending.value = key !== 'name'
+  }
+  applyFilters()
+}
+
+watch([page, pageSize], () => { void load() })
+watch(pageSize, () => { page.value = 1 })
+
+// ---- one product's dated transactions
+const detailOpen = ref(false)
+const detailLoading = ref(false)
+const detailError = ref('')
+const detail = ref<ApiRecord | null>(null)
+const detailProduct = ref<ListRow | null>(null)
+const newestFirst = ref(false)
+const detailTitle = computed(() => detailProduct.value ? `${detailProduct.value.productName} - transactions` : 'Transactions')
+
+const detailRows = computed(() => {
+  const list = toRows(detail.value?.rows).map(item => {
+    const label = readText(item, ['movementLabel', 'movementType'])
+    const quantityIn = readNumber(item, ['quantityIn'])
+    const quantityOut = readNumber(item, ['quantityOut'])
+    const sales = item.salesAmount === null || item.salesAmount === undefined ? null : readNumber(item, ['salesAmount'])
+    const isPurchase = label === 'Purchase inward'
+    const value = sales ?? (isPurchase ? readNumber(item, ['unitCost']) * quantityIn : readNumber(item, ['costAmount']))
+    const quantity = quantityIn || quantityOut
+    return {
+      id: readText(item, ['movementId'], ''),
+      sortKey: String(item.onDate ?? ''),
+      date: formatDate(item.onDate),
+      label,
+      color: (label === 'Sale' ? 'warning' : label === 'Purchase inward' ? 'success' : label.includes('return') || label.includes('cancelled') ? 'error' : 'neutral') as 'warning' | 'success' | 'error' | 'neutral',
+      document: readText(item, ['sourceNumber'], ''),
+      qtyIn: quantityIn,
+      qtyOut: quantityOut,
+      balance: readNumber(item, ['quantityAfter']),
+      rate: sales !== null ? (quantity ? Math.round((sales / quantity) * 100) / 100 : null) : isPurchase ? readNumber(item, ['unitCost']) : readNumber(item, ['unitCost']),
+      value,
+      stockValue: readNumber(item, ['inventoryValueAfter']),
+      profit: readNumber(item, ['profitOrLoss'])
+    }
+  })
+  // The server returns newest first; keep ties in ledger order.
+  const oldestFirst = [...list].reverse()
+  return newestFirst.value ? list : oldestFirst
+})
+
+async function openDetail(row: ListRow) {
+  detailProduct.value = row
+  detailOpen.value = true
+  detailLoading.value = true
+  detailError.value = ''
+  detail.value = null
+  try {
+    detail.value = await get<ApiRecord>('inventory/stock-reports/movement-history', {
+      productId: row.productId,
+      storeId: storeId.value === 'all' ? undefined : storeId.value,
+      take: 2000
+    })
+  } catch (caught) {
+    detailError.value = caught instanceof Error ? caught.message : 'Unable to load the transactions.'
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+function downloadCsv(fileName: string, header: string[], lines: string[][]) {
+  const escape = (value: string) => (/[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value)
+  const text = [header, ...lines].map(line => line.map(escape).join(',')).join('\n')
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8;' }))
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = fileName
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  URL.revokeObjectURL(url)
+}
+
+function exportListCsv() {
+  downloadCsv(
+    `Garmetix-Product-History-${new Date().toISOString().slice(0, 10)}.csv`,
+    ['Product', 'Barcode', 'Opening', 'Purchased', 'Sold', 'Other', 'Current Stock', 'Purchase Value', 'Sold Value', 'Stock Value', 'Profit / Loss'],
+    rows.value.map(row => [row.productName, row.barcode, String(row.openingQuantity), String(row.purchasedQuantity), String(row.soldQuantity), String(row.otherQuantity),
+      String(row.currentQuantity), String(row.purchaseValue), String(row.soldValue), String(row.stockValue), String(row.profitOrLoss)])
+  )
+}
+
+function exportDetailCsv() {
+  downloadCsv(
+    `Garmetix-Product-Transactions-${detailProduct.value?.barcode ?? 'export'}.csv`,
+    ['Date', 'Transaction', 'Document', 'In', 'Out', 'Balance', 'Rate', 'Value', 'Stock Value', 'Profit / Loss'],
+    detailRows.value.map(row => [row.date, row.label, row.document, String(row.qtyIn), String(row.qtyOut), String(row.balance),
+      row.rate === null ? '' : String(row.rate), String(row.value), String(row.stockValue), String(row.profit)])
+  )
+}
+
+onMounted(async () => {
+  try {
+    const options = await get<ApiRecord>('inventory/stock-operations/options')
+    stores.value = toRows(options?.stores)
+  } catch {
+    // The store filter is optional; the list still works without it.
+  }
+  await load()
+})
+</script>

@@ -29,6 +29,7 @@ public static class StockReportEndpoints
 
         group.MapGet("/summary", SummaryAsync);
         group.MapGet("/movement-history", MovementHistoryAsync);
+        group.MapGet("/product-history", ProductHistoryAsync);
         group.MapPost("/low-stock-alert/send-email", SendLowStockAlertEmailAsync);
         return group;
     }
@@ -206,6 +207,7 @@ public static class StockReportEndpoints
         Guid? stockId,
         Guid? productId,
         string? barcode,
+        Guid? storeId,
         int take = 500,
         CancellationToken cancellationToken = default)
     {
@@ -225,6 +227,11 @@ public static class StockReportEndpoints
         if (productId.HasValue)
         {
             stocksQuery = stocksQuery.Where(stock => stock.ProductId == productId.Value);
+        }
+
+        if (storeId.HasValue)
+        {
+            stocksQuery = stocksQuery.Where(stock => stock.StoreId == storeId.Value);
         }
 
         if (!string.IsNullOrWhiteSpace(normalizedBarcode))
@@ -247,7 +254,13 @@ public static class StockReportEndpoints
         var productIds = stocks.Select(stock => stock.ProductId).Distinct().ToArray();
         var barcodes = stocks.Select(stock => stock.Barcode).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct().ToArray();
 
-        var movements = await WorkspaceScope.ApplyTo(db.StockMovements.AsNoTracking(), context)
+        var movementSource = WorkspaceScope.ApplyTo(db.StockMovements.AsNoTracking(), context);
+        if (storeId.HasValue)
+        {
+            movementSource = movementSource.Where(movement => movement.StoreId == storeId.Value);
+        }
+
+        var movements = await movementSource
             .Where(movement =>
                 (movement.StockId.HasValue && stockIds.Contains(movement.StockId.Value))
                 || productIds.Contains(movement.ProductId)
@@ -267,7 +280,7 @@ public static class StockReportEndpoints
             .ToDictionary(group => group.Key, group => group.Select(stock => stock.Product?.Name).FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? group.First().Barcode);
 
         var saleSourceIds = movements
-            .Where(movement => movement.SourceId.HasValue && (movement.SourceType == "SalesInvoice" || movement.SourceType == "SalesInvoiceImport" || movement.SourceType == "SalesExchange" || movement.SourceType == "SalesReturn"))
+            .Where(movement => movement.SourceId.HasValue && (movement.SourceType == "SalesInvoice" || movement.SourceType == "SalesInvoiceImport" || movement.SourceType == "SalesExchange" || movement.SourceType == "SalesReturn" || movement.SourceType == "SalesInvoiceCancellation"))
             .Select(movement => movement.SourceId!.Value)
             .Distinct()
             .ToArray();
@@ -296,59 +309,7 @@ public static class StockReportEndpoints
         {
             productNames.TryGetValue(movement.ProductId, out var productName);
             productName ??= stocks.FirstOrDefault(stock => stock.ProductId == movement.ProductId || stock.Id == movement.StockId)?.Product?.Name ?? movement.Barcode;
-            var key = MovementLineKey(movement.SourceId, movement.ProductId, movement.Barcode);
-            saleLineLookup.TryGetValue(key, out var saleLine);
-            purchaseLineLookup.TryGetValue(key, out var purchaseLine);
-
-            var quantityOut = Math.Max(movement.QuantityOut, 0);
-            var quantityIn = Math.Max(movement.QuantityIn, 0);
-            var signedQuantity = quantityIn - quantityOut;
-            var isSale = IsSaleMovement(movement);
-            var isSaleReturn = movement.SourceType == "SalesReturn" || movement.MovementType.Contains("ReturnIn", StringComparison.OrdinalIgnoreCase);
-            var effectiveSaleAmount = isSale || isSaleReturn
-                ? Math.Round((saleLine?.UnitAmount ?? movement.MRP) * (isSale ? quantityOut : quantityIn), 2)
-                : (decimal?)null;
-            var costQuantity = isSale ? quantityOut : isSaleReturn ? quantityIn : Math.Abs(signedQuantity);
-            var costAmount = Math.Round(costQuantity * movement.CostPrice, 2);
-            var profit = 0m;
-            if (isSale && effectiveSaleAmount.HasValue)
-            {
-                profit = Math.Round(effectiveSaleAmount.Value - costAmount, 2);
-            }
-            else if (isSaleReturn && effectiveSaleAmount.HasValue)
-            {
-                profit = -Math.Round(effectiveSaleAmount.Value - costAmount, 2);
-            }
-
-            var purchaseUnitAmount = purchaseLine?.UnitAmount;
-            var unitCost = purchaseUnitAmount.HasValue && movement.QuantityIn > 0 ? purchaseUnitAmount.Value : movement.CostPrice;
-
-            return new StockMovementHistoryRowDto(
-                movement.Id,
-                movement.OnDate,
-                productName,
-                movement.Barcode,
-                movement.MovementType,
-                MovementLabel(movement),
-                MovementDirection(movement),
-                movement.SourceType,
-                movement.SourceId,
-                movement.SourceNumber,
-                quantityIn,
-                quantityOut,
-                signedQuantity,
-                unitCost,
-                effectiveSaleAmount.HasValue && costQuantity > 0 ? Math.Round(effectiveSaleAmount.Value / costQuantity, 2) : null,
-                costAmount,
-                effectiveSaleAmount,
-                profit,
-                movement.QuantityBefore,
-                movement.QuantityAfter,
-                movement.AverageCostBefore,
-                movement.AverageCostAfter,
-                movement.InventoryValueBefore,
-                movement.InventoryValueAfter,
-                movement.Remarks);
+            return ToHistoryRow(movement, productName, saleLineLookup, purchaseLineLookup);
         }).ToList();
 
         var summary = new StockMovementHistorySummaryDto(
@@ -370,9 +331,239 @@ public static class StockReportEndpoints
             rows.Sum(row => row.ProfitOrLoss),
             rows.Where(row => row.ProfitOrLoss > 0).Sum(row => row.ProfitOrLoss),
             rows.Where(row => row.ProfitOrLoss < 0).Sum(row => Math.Abs(row.ProfitOrLoss)),
-            rows.OrderByDescending(row => row.OnDate).ToList());
+            // Newest first; movements of the same day keep their ledger order (reversed), so balances read correctly.
+            rows.Select((row, index) => (row, index)).OrderByDescending(item => item.row.OnDate).ThenByDescending(item => item.index).Select(item => item.row).ToList());
 
         return Results.Ok(summary);
+    }
+
+    /// <summary>One movement as a history row: quantities, the invoice line value, cost and profit.</summary>
+    private static StockMovementHistoryRowDto ToHistoryRow(
+        StockMovement movement,
+        string productName,
+        Dictionary<string, MovementLineAmount> saleLineLookup,
+        Dictionary<string, MovementLineAmount> purchaseLineLookup)
+    {
+        var key = MovementLineKey(movement.SourceId, movement.ProductId, movement.Barcode);
+        saleLineLookup.TryGetValue(key, out var saleLine);
+        purchaseLineLookup.TryGetValue(key, out var purchaseLine);
+
+        var quantityOut = Math.Max(movement.QuantityOut, 0);
+        var quantityIn = Math.Max(movement.QuantityIn, 0);
+        var signedQuantity = quantityIn - quantityOut;
+        var isSale = IsSaleMovement(movement);
+        var isSaleReturn = movement.SourceType is "SalesReturn" or "SalesInvoiceCancellation"
+            || movement.MovementType.Contains("ReturnIn", StringComparison.OrdinalIgnoreCase)
+            || movement.MovementType == "SalesCancellationIn";
+        var effectiveSaleAmount = isSale || isSaleReturn
+            ? Math.Round((saleLine?.UnitAmount ?? movement.MRP) * (isSale ? quantityOut : quantityIn), 2)
+            : (decimal?)null;
+        var costQuantity = isSale ? quantityOut : isSaleReturn ? quantityIn : Math.Abs(signedQuantity);
+        var costAmount = Math.Round(costQuantity * movement.CostPrice, 2);
+        var profit = 0m;
+        if (isSale && effectiveSaleAmount.HasValue)
+        {
+            profit = Math.Round(effectiveSaleAmount.Value - costAmount, 2);
+        }
+        else if (isSaleReturn && effectiveSaleAmount.HasValue)
+        {
+            profit = -Math.Round(effectiveSaleAmount.Value - costAmount, 2);
+        }
+
+        var purchaseUnitAmount = purchaseLine?.UnitAmount;
+        var unitCost = purchaseUnitAmount.HasValue && movement.QuantityIn > 0 ? purchaseUnitAmount.Value : movement.CostPrice;
+
+        return new StockMovementHistoryRowDto(
+            movement.Id,
+            movement.OnDate,
+            productName,
+            movement.Barcode,
+            movement.MovementType,
+            MovementLabel(movement),
+            MovementDirection(movement),
+            movement.SourceType,
+            movement.SourceId,
+            movement.SourceNumber,
+            quantityIn,
+            quantityOut,
+            signedQuantity,
+            unitCost,
+            effectiveSaleAmount.HasValue && costQuantity > 0 ? Math.Round(effectiveSaleAmount.Value / costQuantity, 2) : null,
+            costAmount,
+            effectiveSaleAmount,
+            profit,
+            movement.QuantityBefore,
+            movement.QuantityAfter,
+            movement.AverageCostBefore,
+            movement.AverageCostAfter,
+            movement.InventoryValueBefore,
+            movement.InventoryValueAfter,
+            movement.Remarks);
+    }
+
+    /// <summary>
+    /// One row per product: what came in by purchase, what went out by sale (both net of their returns,
+    /// valued at the invoice line amounts), the current stock and the profit against stock cost.
+    /// </summary>
+    private static async Task<IResult> ProductHistoryAsync(
+        HttpContext context,
+        GarmetixDbContext db,
+        StockLedgerService stockLedger,
+        Guid? storeId,
+        DateTime? from,
+        DateTime? to,
+        string? search,
+        string? sort,
+        bool descending = false,
+        int page = 1,
+        int pageSize = 50,
+        CancellationToken cancellationToken = default)
+    {
+        page = Math.Max(page, 1);
+        pageSize = Math.Clamp(pageSize, 10, 200);
+        var fromDate = from?.Date;
+        var toExclusive = to?.Date.AddDays(1);
+
+        var stocksQuery = WorkspaceScope.ApplyTo(db.Stocks.AsNoTracking(), context)
+            .Where(stock => !stock.IsOFB)
+            .Include(stock => stock.Product)
+            .AsQueryable();
+        if (storeId.HasValue)
+        {
+            stocksQuery = stocksQuery.Where(stock => stock.StoreId == storeId.Value);
+        }
+
+        var term = search?.Trim();
+        if (!string.IsNullOrWhiteSpace(term))
+        {
+            var like = $"%{term}%";
+            stocksQuery = stocksQuery.Where(stock =>
+                EF.Functions.ILike(stock.Barcode, like)
+                || (stock.Product != null && EF.Functions.ILike(stock.Product.Name, like)));
+        }
+
+        var stocks = await stocksQuery.ToListAsync(cancellationToken);
+        var productIds = stocks.Select(stock => stock.ProductId).Distinct().ToArray();
+
+        var movementQuery = WorkspaceScope.ApplyTo(db.StockMovements.AsNoTracking(), context)
+            .Where(movement => productIds.Contains(movement.ProductId));
+        if (storeId.HasValue)
+        {
+            movementQuery = movementQuery.Where(movement => movement.StoreId == storeId.Value);
+        }
+
+        // Stock that was already there when the period starts is "opening", whatever put it there.
+        var openingByProduct = fromDate.HasValue
+            ? await movementQuery
+                .Where(movement => movement.OnDate < fromDate.Value)
+                .GroupBy(movement => movement.ProductId)
+                .Select(group => new { ProductId = group.Key, Quantity = group.Sum(movement => movement.QuantityIn - movement.QuantityOut) })
+                .ToDictionaryAsync(row => row.ProductId, row => row.Quantity, cancellationToken)
+            : new Dictionary<Guid, decimal>();
+
+        var periodQuery = movementQuery;
+        if (fromDate.HasValue)
+        {
+            periodQuery = periodQuery.Where(movement => movement.OnDate >= fromDate.Value);
+        }
+
+        if (toExclusive.HasValue)
+        {
+            periodQuery = periodQuery.Where(movement => movement.OnDate < toExclusive.Value);
+        }
+
+        var movements = await periodQuery.ToListAsync(cancellationToken);
+
+        var saleIds = movements
+            .Where(movement => movement.SourceId.HasValue && movement.SourceType is "SalesInvoice" or "SalesInvoiceImport" or "SalesExchange" or "SalesReturn" or "SalesInvoiceCancellation")
+            .Select(movement => movement.SourceId!.Value).Distinct().ToArray();
+        var purchaseIds = movements
+            .Where(movement => movement.SourceId.HasValue && movement.SourceType is "PurchaseInvoice" or "PurchaseInvoiceImport")
+            .Select(movement => movement.SourceId!.Value).Distinct().ToArray();
+        var saleLines = await BuildInvoiceLineLookupAsync(db, saleIds, cancellationToken);
+        var purchaseLines = await BuildPurchaseLineLookupAsync(db, purchaseIds, cancellationToken);
+
+        var movementsByProduct = movements.ToLookup(movement => movement.ProductId);
+        var snapshots = await stockLedger.GetSnapshotsAsync(stocks, cancellationToken);
+        var stocksByProduct = stocks.GroupBy(stock => stock.ProductId).ToDictionary(group => group.Key, group => group.ToList());
+
+        var rows = new List<ProductHistoryRowDto>();
+        foreach (var (productId, productStocks) in stocksByProduct)
+        {
+            var first = productStocks[0];
+            var name = first.Product?.Name ?? first.Barcode;
+            var history = movementsByProduct[productId]
+                .Select(movement => ToHistoryRow(movement, name, saleLines, purchaseLines))
+                .ToList();
+
+            var purchasedIn = history.Where(IsPurchaseInRow).ToList();
+            var purchaseReturns = history.Where(IsPurchaseReturnRow).ToList();
+            var soldOut = history.Where(IsSaleOutRow).ToList();
+            var saleReturns = history.Where(IsSalesReturnRow).ToList();
+
+            var purchasedQuantity = purchasedIn.Sum(row => row.QuantityIn) - purchaseReturns.Sum(row => row.QuantityOut - row.QuantityIn);
+            var soldQuantity = soldOut.Sum(row => row.QuantityOut) - saleReturns.Sum(row => row.QuantityIn);
+            var purchaseValue = purchasedIn.Sum(row => Math.Round(row.UnitCost * row.QuantityIn, 2)) - purchaseReturns.Sum(row => row.QuantityOut > 0 ? row.CostAmount : -row.CostAmount);
+            var soldValue = soldOut.Sum(row => row.SalesAmount ?? 0) - saleReturns.Sum(row => row.SalesAmount ?? 0);
+            var costOfGoodsSold = soldOut.Sum(row => row.CostAmount) - saleReturns.Sum(row => row.CostAmount);
+            var profit = history.Sum(row => row.ProfitOrLoss);
+
+            var current = productStocks.Sum(stock => snapshots.TryGetValue(stock.Id, out var snapshot) ? snapshot.Quantity : 0m);
+            var value = productStocks.Sum(stock => snapshots.TryGetValue(stock.Id, out var snapshot) ? snapshot.InventoryValue : 0m);
+            var opening = openingByProduct.GetValueOrDefault(productId);
+            var counted = purchasedQuantity - soldQuantity;
+            // Whatever is neither purchase nor sale (opening entries, stock operations, adjustments).
+            var other = history.Sum(row => row.QuantityIn - row.QuantityOut) - counted;
+
+            if (history.Count == 0 && opening == 0 && current == 0)
+            {
+                continue;
+            }
+
+            rows.Add(new ProductHistoryRowDto(
+                productId,
+                name,
+                productStocks.Count == 1 ? first.Barcode : string.Join(", ", productStocks.Select(stock => stock.Barcode).Distinct().Take(3)),
+                opening,
+                purchasedQuantity,
+                soldQuantity,
+                other,
+                current,
+                Math.Round(purchaseValue, 2),
+                Math.Round(soldValue, 2),
+                Math.Round(costOfGoodsSold, 2),
+                Math.Round(profit, 2),
+                Math.Round(value, 2),
+                history.Count == 0 ? null : history.Max(row => row.OnDate),
+                history.Count));
+        }
+
+        IEnumerable<ProductHistoryRowDto> ordered = (sort?.ToLowerInvariant()) switch
+        {
+            "purchased" => descending ? rows.OrderByDescending(row => row.PurchasedQuantity) : rows.OrderBy(row => row.PurchasedQuantity),
+            "sold" => descending ? rows.OrderByDescending(row => row.SoldQuantity) : rows.OrderBy(row => row.SoldQuantity),
+            "current" => descending ? rows.OrderByDescending(row => row.CurrentQuantity) : rows.OrderBy(row => row.CurrentQuantity),
+            "purchasevalue" => descending ? rows.OrderByDescending(row => row.PurchaseValue) : rows.OrderBy(row => row.PurchaseValue),
+            "soldvalue" => descending ? rows.OrderByDescending(row => row.SoldValue) : rows.OrderBy(row => row.SoldValue),
+            "profit" => descending ? rows.OrderByDescending(row => row.ProfitOrLoss) : rows.OrderBy(row => row.ProfitOrLoss),
+            "stockvalue" => descending ? rows.OrderByDescending(row => row.StockValue) : rows.OrderBy(row => row.StockValue),
+            _ => descending ? rows.OrderByDescending(row => row.ProductName) : rows.OrderBy(row => row.ProductName)
+        };
+
+        return Results.Ok(new ProductHistoryListDto(
+            fromDate,
+            to?.Date,
+            rows.Count,
+            page,
+            pageSize,
+            rows.Sum(row => row.PurchasedQuantity),
+            rows.Sum(row => row.SoldQuantity),
+            rows.Sum(row => row.CurrentQuantity),
+            rows.Sum(row => row.PurchaseValue),
+            rows.Sum(row => row.SoldValue),
+            rows.Sum(row => row.ProfitOrLoss),
+            rows.Sum(row => row.StockValue),
+            ordered.Skip((page - 1) * pageSize).Take(pageSize).ToList()));
     }
 
     private sealed record MovementLineAmount(decimal Quantity, decimal Amount)
@@ -464,6 +655,7 @@ public static class StockReportEndpoints
         if (movement.SourceType == "PurchaseReturn" || movement.MovementType.Contains("PurchaseReturn", StringComparison.OrdinalIgnoreCase)) return "Purchase return";
         if (movement.SourceType == "SalesInvoice" || movement.MovementType.Contains("SaleOut", StringComparison.OrdinalIgnoreCase)) return "Sale";
         if (movement.SourceType == "SalesReturn" || movement.MovementType.Contains("SalesReturn", StringComparison.OrdinalIgnoreCase)) return "Sale return";
+        if (movement.SourceType == "SalesInvoiceCancellation" || movement.MovementType == "SalesCancellationIn") return "Sale cancelled";
         if (movement.MovementType.Contains("Opening", StringComparison.OrdinalIgnoreCase)) return "Opening stock";
         if (movement.SourceType == "StockOperationDocument") return "Stock operation";
         return string.IsNullOrWhiteSpace(movement.MovementType) ? "Movement" : movement.MovementType;
@@ -483,7 +675,7 @@ public static class StockReportEndpoints
         && row.QuantityOut > 0;
 
     private static bool IsSalesReturnRow(StockMovementHistoryRowDto row) =>
-        row.SourceType == "SalesReturn" || row.MovementType.Contains("SalesReturn", StringComparison.OrdinalIgnoreCase);
+        row.SourceType is "SalesReturn" or "SalesInvoiceCancellation" || row.MovementType.Contains("SalesReturn", StringComparison.OrdinalIgnoreCase) || row.MovementType == "SalesCancellationIn";
 
     private static IReadOnlyList<StockReportBucketDto> Buckets(
         IReadOnlyList<StockReportRowDto> rows,

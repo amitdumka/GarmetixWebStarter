@@ -491,6 +491,7 @@ const localMenus: Record<FrontendAppId, MenuGroup[]> = {
       { id: 'stock-audit', label: 'Stock Audit', href: '/stock-audit', icon: 'i-lucide-scan-line' },
       { id: 'stock-audit-reports', label: 'Stock Audit Reports', href: '/stock-audit-reports', icon: 'i-lucide-clipboard-list' },
       { id: 'stock-reports', label: 'Stock Reports', href: '/stock-reports', icon: 'i-lucide-clipboard-list' },
+      { id: 'stock-history', label: 'Stock / Product History', href: '/stock-history', icon: 'i-lucide-history' },
       { id: 'stock-valuation-closure', label: 'Stock Valuation Closure', href: '/stock-valuation-closure', icon: 'i-lucide-shield-check' }
     ] }
   ],
