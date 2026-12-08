@@ -79,7 +79,23 @@ export function useAdminApiClient() {
     URL.revokeObjectURL(objectUrl)
   }
 
-  return { apiBaseUrl, get, post, put, del, apiUrl, download, postFile }
+  async function openBlob(path: string, query?: Record<string, string | number | boolean | null | undefined>) {
+    const token = getStoredToken(window.localStorage)
+    const headers = new Headers()
+    if (token) headers.set('Authorization', `Bearer ${token}`)
+
+    const response = await fetch(apiUrl(path, query), { method: 'GET', headers })
+    if (!response.ok) {
+      const message = await response.text()
+      throw new Error(stripServerUrl(message || `Request failed with ${response.status}`))
+    }
+
+    const objectUrl = URL.createObjectURL(await response.blob())
+    window.open(objectUrl, '_blank')
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000)
+  }
+
+  return { apiBaseUrl, get, post, put, del, apiUrl, download, openBlob, postFile }
 }
 
 export function readText(source: ApiRecord | null | undefined, keys: string[] | null | undefined, fallback = '-') {

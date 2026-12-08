@@ -373,6 +373,11 @@ public static class StockReportEndpoints
         var purchaseUnitAmount = purchaseLine?.UnitAmount;
         var unitCost = purchaseUnitAmount.HasValue && movement.QuantityIn > 0 ? purchaseUnitAmount.Value : movement.CostPrice;
 
+        // The invoice line this movement came from (sale or purchase), scaled to the quantity this movement moved.
+        var invoiceLine = purchaseLine ?? saleLine;
+        var movedQuantity = quantityIn > 0 ? quantityIn : quantityOut;
+        var share = invoiceLine is { Quantity: > 0 } ? movedQuantity / invoiceLine.Quantity : 0m;
+
         return new StockMovementHistoryRowDto(
             movement.Id,
             movement.OnDate,
@@ -398,7 +403,31 @@ public static class StockReportEndpoints
             movement.AverageCostAfter,
             movement.InventoryValueBefore,
             movement.InventoryValueAfter,
-            movement.Remarks);
+            movement.Remarks,
+            movement.MRP,
+            movement.CostPrice,
+            invoiceLine?.UnitAmount,
+            Math.Round((invoiceLine?.Discount ?? 0) * share, 2),
+            Math.Round((invoiceLine?.Tax ?? 0) * share, 2),
+            Math.Round(movement.InventoryValueAfter - movement.InventoryValueBefore, 2),
+            DocumentKindOf(movement));
+    }
+
+    /// <summary>Which document a movement belongs to, for the viewer; null when there is nothing to open.</summary>
+    private static string? DocumentKindOf(StockMovement movement)
+    {
+        if (!movement.SourceId.HasValue)
+        {
+            return null;
+        }
+
+        return movement.SourceType switch
+        {
+            "PurchaseInvoice" or "PurchaseInvoiceImport" => "PurchaseInvoice",
+            "PurchaseReturn" or "PurchaseReturnReversal" => "PurchaseReturn",
+            "SalesInvoice" or "SalesInvoiceImport" or "SalesExchange" or "SalesReturn" or "SalesInvoiceCancellation" => "SalesInvoice",
+            _ => null
+        };
     }
 
     /// <summary>
@@ -583,7 +612,7 @@ public static class StockReportEndpoints
             ordered.Skip((page - 1) * pageSize).Take(pageSize).ToList()));
     }
 
-    private sealed record MovementLineAmount(decimal Quantity, decimal Amount)
+    private sealed record MovementLineAmount(decimal Quantity, decimal Amount, decimal Discount = 0, decimal Tax = 0)
     {
         public decimal UnitAmount => Quantity > 0 ? Math.Round(Amount / Quantity, 4) : 0;
     }
@@ -607,13 +636,15 @@ public static class StockReportEndpoints
                 group.Key.ProductId,
                 group.Key.Barcode,
                 Quantity = group.Sum(item => item.BilledQuantity),
-                Amount = group.Sum(item => item.Amount)
+                Amount = group.Sum(item => item.Amount),
+                Discount = group.Sum(item => item.DiscountAmount * item.BilledQuantity),
+                Tax = group.Sum(item => item.TaxAmount)
             })
             .ToListAsync(cancellationToken);
 
         return rows.ToDictionary(
             row => MovementLineKey(row.InvoiceId, row.ProductId, row.Barcode),
-            row => new MovementLineAmount(row.Quantity, row.Amount));
+            row => new MovementLineAmount(row.Quantity, row.Amount, row.Discount, row.Tax));
     }
 
     private static async Task<Dictionary<string, MovementLineAmount>> BuildPurchaseLineLookupAsync(
@@ -635,13 +666,15 @@ public static class StockReportEndpoints
                 group.Key.ProductId,
                 group.Key.Barcode,
                 Quantity = group.Sum(item => item.BilledQuantity),
-                Amount = group.Sum(item => item.Amount)
+                Amount = group.Sum(item => item.Amount),
+                Discount = group.Sum(item => item.DiscountAmount),
+                Tax = group.Sum(item => item.TaxAmount)
             })
             .ToListAsync(cancellationToken);
 
         return rows.ToDictionary(
             row => MovementLineKey(row.InvoiceId, row.ProductId, row.Barcode),
-            row => new MovementLineAmount(row.Quantity, row.Amount));
+            row => new MovementLineAmount(row.Quantity, row.Amount, row.Discount, row.Tax));
     }
 
     private static string MovementLineKey(Guid? sourceId, Guid productId, string? barcode) => $"{sourceId:N}|{productId:N}|{(barcode ?? string.Empty).Trim()}";

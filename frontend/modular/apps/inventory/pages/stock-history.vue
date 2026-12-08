@@ -133,7 +133,7 @@
       </div>
     </section>
 
-    <USlideover v-model:open="detailOpen" :title="detailTitle" :ui="{ content: 'w-full max-w-5xl' }">
+    <USlideover v-model:open="detailOpen" :title="detailTitle" :ui="{ content: 'w-full max-w-7xl' }">
       <template #body>
         <UAlert v-if="detailError" color="error" variant="subtle" icon="i-lucide-triangle-alert" :description="detailError" class="mb-3" />
         <p v-if="detailLoading" class="text-sm text-muted">Loading transactions...</p>
@@ -145,8 +145,20 @@
             <UCard :ui="{ body: 'p-3' }" class="sm:col-span-3"><p class="text-xs text-muted">Profit / Loss (sold value less stock cost of what was sold)</p><p class="text-lg font-semibold" :class="profitClass(detailProduct.profitOrLoss)">{{ money(detailProduct.profitOrLoss) }}</p></UCard>
           </div>
 
+          <details class="rounded-lg border border-default bg-muted/20 p-3 text-sm">
+            <summary class="cursor-pointer font-medium">How to read these columns (why Value and Stock Value differ)</summary>
+            <ul class="mt-2 list-disc space-y-1 pl-5 text-muted">
+              <li><b>Value</b> is what the invoice says for this line: quantity x rate after the line discount, GST included. It is a per-transaction figure.</li>
+              <li><b>Stock Change</b> is how much the stock value moved because of this transaction. <b>Stock Value</b> is the whole stock on hand after it (balance x average cost), so it keeps adding up row after row; it is not the value of this row.</li>
+              <li><b>Purchase:</b> stock is valued at the entered cost price x quantity <i>before</i> the line discount, so Stock Change can be higher than Value by the discount. Freight is never part of the stock cost.</li>
+              <li><b>Sale:</b> stock leaves at the average cost, the invoice is at the selling price. Value less Stock Change is the profit shown in Profit / Loss. Profit is worked on GST-inclusive amounts on both sides (stock cost and sale value both include GST).</li>
+              <li><b>Sale return, cancelled sale, purchase return:</b> stock moves back or out at cost, and Profit / Loss reverses the original sale.</li>
+              <li><b>Rate</b> is Value divided by quantity (after discount). <b>Cost/unit</b> is the rate the stock ledger used. <b>MRP</b> is the printed price on the line.</li>
+            </ul>
+          </details>
+
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <p class="text-sm text-muted">{{ detailRows.length }} transaction(s), {{ newestFirst ? 'newest' : 'oldest' }} first. Balance is the stock after each transaction.</p>
+            <p class="text-sm text-muted">{{ detailRows.length }} transaction(s), {{ newestFirst ? 'newest' : 'oldest' }} first. Balance is the stock after each transaction. Click a document number to open it.</p>
             <div class="flex gap-2">
               <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-arrow-down-up" @click="newestFirst = !newestFirst">Reverse order</UButton>
               <UButton size="xs" color="neutral" variant="soft" icon="i-lucide-download" :disabled="!detailRows.length" @click="exportDetailCsv">Export CSV</UButton>
@@ -163,23 +175,35 @@
                   <th class="px-2 py-2 text-right">In</th>
                   <th class="px-2 py-2 text-right">Out</th>
                   <th class="px-2 py-2 text-right">Balance</th>
+                  <th class="px-2 py-2 text-right">MRP</th>
                   <th class="px-2 py-2 text-right">Rate</th>
                   <th class="px-2 py-2 text-right">Value</th>
+                  <th class="px-2 py-2 text-right">Cost/unit</th>
+                  <th class="px-2 py-2 text-right">Stock Change</th>
                   <th class="px-2 py-2 text-right">Stock Value</th>
                   <th class="px-2 py-2 text-right">Profit / Loss</th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-if="!detailRows.length"><td colspan="10" class="px-2 py-6 text-center text-muted">No transactions found.</td></tr>
-                <tr v-for="row in detailRows" :key="row.id" class="border-b border-default/60">
+                <tr v-if="!detailRows.length"><td colspan="13" class="px-2 py-6 text-center text-muted">No transactions found.</td></tr>
+                <tr v-for="row in detailRows" :key="row.id" class="border-b border-default/60 align-top">
                   <td class="whitespace-nowrap px-2 py-2">{{ row.date }}</td>
                   <td class="px-2 py-2"><UBadge :color="row.color" variant="soft" size="xs">{{ row.label }}</UBadge></td>
-                  <td class="whitespace-nowrap px-2 py-2 text-muted">{{ row.document }}</td>
+                  <td class="whitespace-nowrap px-2 py-2">
+                    <button v-if="row.documentKind" type="button" class="font-medium text-primary underline-offset-2 hover:underline" :title="`Open ${row.document}`" @click="openDocument(row)">{{ row.document }}</button>
+                    <span v-else class="text-muted">{{ row.document || '-' }}</span>
+                  </td>
                   <td class="px-2 py-2 text-right">{{ row.qtyIn ? qty(row.qtyIn) : '' }}</td>
                   <td class="px-2 py-2 text-right">{{ row.qtyOut ? qty(row.qtyOut) : '' }}</td>
                   <td class="px-2 py-2 text-right font-semibold">{{ qty(row.balance) }}</td>
+                  <td class="whitespace-nowrap px-2 py-2 text-right text-muted">{{ row.mrp ? money(row.mrp) : '' }}</td>
                   <td class="whitespace-nowrap px-2 py-2 text-right">{{ row.rate === null ? '' : money(row.rate) }}</td>
                   <td class="whitespace-nowrap px-2 py-2 text-right">{{ money(row.value) }}</td>
+                  <td class="whitespace-nowrap px-2 py-2 text-right text-muted">{{ money(row.stockCost) }}</td>
+                  <td class="whitespace-nowrap px-2 py-2 text-right">
+                    <span :class="row.stockChange < 0 ? 'text-error' : ''">{{ money(row.stockChange) }}</span>
+                    <p v-if="row.note" class="mt-0.5 w-44 whitespace-normal text-right text-xs text-warning" :title="row.note">{{ row.note }}</p>
+                  </td>
                   <td class="whitespace-nowrap px-2 py-2 text-right text-muted">{{ money(row.stockValue) }}</td>
                   <td class="whitespace-nowrap px-2 py-2 text-right" :class="profitClass(row.profit)">{{ row.profit ? money(row.profit) : '' }}</td>
                 </tr>
@@ -187,12 +211,63 @@
             </table>
           </div>
           <p class="text-xs text-muted">
-            Value is the invoice amount for purchases and sales, and the stock cost for other movements.
-            Profit / Loss shows on sale and sale-return rows only.
+            Profit / Loss shows on sale, sale-return and cancelled-sale rows only. All amounts include GST, the way the invoices and the stock ledger carry them.
           </p>
         </div>
       </template>
     </USlideover>
+
+    <UModal v-model:open="docOpen" :title="docTitle" :ui="{ content: 'w-[calc(100vw-2rem)] sm:max-w-5xl' }">
+      <template #body>
+        <UAlert v-if="docError" color="error" variant="subtle" icon="i-lucide-triangle-alert" :description="docError" class="mb-3" />
+        <p v-if="docLoading" class="text-sm text-muted">Loading document...</p>
+        <div v-else-if="doc" class="space-y-3">
+          <div class="grid gap-2 text-sm sm:grid-cols-3">
+            <div v-for="field in docHeader" :key="field.label"><p class="text-xs text-muted">{{ field.label }}</p><p class="font-medium">{{ field.value }}</p></div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="min-w-full text-sm">
+              <thead>
+                <tr class="border-b border-default text-left text-xs uppercase text-muted">
+                  <th class="px-2 py-2">Product</th>
+                  <th class="px-2 py-2">Barcode</th>
+                  <th class="px-2 py-2 text-right">Qty</th>
+                  <th class="px-2 py-2 text-right">MRP</th>
+                  <th class="px-2 py-2 text-right">Rate</th>
+                  <th class="px-2 py-2 text-right">Discount</th>
+                  <th class="px-2 py-2 text-right">GST %</th>
+                  <th class="px-2 py-2 text-right">GST</th>
+                  <th class="px-2 py-2 text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(line, index) in docLines" :key="index" class="border-b border-default/60" :class="line.current ? 'bg-primary/10 font-medium' : ''">
+                  <td class="px-2 py-2">{{ line.name }}</td>
+                  <td class="px-2 py-2 text-muted">{{ line.barcode }}</td>
+                  <td class="px-2 py-2 text-right">{{ qty(line.quantity) }}</td>
+                  <td class="whitespace-nowrap px-2 py-2 text-right">{{ money(line.mrp) }}</td>
+                  <td class="whitespace-nowrap px-2 py-2 text-right">{{ money(line.rate) }}</td>
+                  <td class="whitespace-nowrap px-2 py-2 text-right">{{ money(line.discount) }}</td>
+                  <td class="px-2 py-2 text-right">{{ line.taxPercentage }}</td>
+                  <td class="whitespace-nowrap px-2 py-2 text-right">{{ money(line.tax) }}</td>
+                  <td class="whitespace-nowrap px-2 py-2 text-right">{{ money(line.amount) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="flex flex-wrap justify-end gap-x-6 gap-y-1 text-sm">
+            <span v-for="total in docTotals" :key="total.label"><span class="text-muted">{{ total.label }}</span> <b>{{ money(total.value) }}</b></span>
+          </div>
+          <p class="text-xs text-muted">The highlighted line is the product you are viewing.</p>
+        </div>
+      </template>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <UButton color="neutral" variant="outline" @click="docOpen = false">Close</UButton>
+          <UButton icon="i-lucide-printer" color="primary" variant="soft" :disabled="!docPdfPath" :loading="docPdfLoading" @click="openDocumentPdf">Open PDF</UButton>
+        </div>
+      </template>
+    </UModal>
   </section>
 </template>
 
@@ -202,7 +277,7 @@ import { readNumber, readText, toRows, type ApiRecord, useAdminApiClient } from 
 
 useHead({ title: 'Stock / Product History - Garmetix Inventory' })
 
-const { get } = useAdminApiClient()
+const { get, openBlob } = useAdminApiClient()
 
 interface ListRow {
   productId: string
@@ -394,11 +469,28 @@ const detailRows = computed(() => {
     const quantityOut = readNumber(item, ['quantityOut'])
     const sales = item.salesAmount === null || item.salesAmount === undefined ? null : readNumber(item, ['salesAmount'])
     const isPurchase = label === 'Purchase inward'
-    const value = sales ?? (isPurchase ? readNumber(item, ['unitCost']) * quantityIn : readNumber(item, ['costAmount']))
     const quantity = quantityIn || quantityOut
+    const invoiceRate = item.invoiceRate === null || item.invoiceRate === undefined ? null : readNumber(item, ['invoiceRate'])
+    const stockCost = readNumber(item, ['stockCost'])
+    const stockChange = readNumber(item, ['stockValueChange'])
+    // Value is the invoice line (purchases and sales) and the stock cost for every other movement.
+    const value = sales ?? (isPurchase ? Math.round(((invoiceRate ?? stockCost) * quantityIn) * 100) / 100 : readNumber(item, ['costAmount']))
+    const discount = readNumber(item, ['invoiceDiscountAmount'])
+    const gap = Math.round((value - Math.abs(stockChange)) * 100) / 100
+    let note = ''
+    if (isPurchase && Math.abs(gap) >= 0.5) {
+      note = discount > 0.5
+        ? `${money(Math.abs(gap))} below invoice: stock is costed before the ${money(discount)} line discount.`
+        : `${money(Math.abs(gap))} ${gap < 0 ? 'below' : 'above'} invoice: the ledger used a different rate.`
+    } else if (sales !== null && label === 'Sale') {
+      note = `Leaves at cost; ${money(sales - Math.abs(stockChange))} is profit.`
+    }
+
     return {
       id: readText(item, ['movementId'], ''),
-      sortKey: String(item.onDate ?? ''),
+      sourceId: readText(item, ['sourceId'], ''),
+      documentKind: readText(item, ['documentKind'], ''),
+      barcode: readText(item, ['barcode'], ''),
       date: formatDate(item.onDate),
       label,
       color: (label === 'Sale' ? 'warning' : label === 'Purchase inward' ? 'success' : label.includes('return') || label.includes('cancelled') ? 'error' : 'neutral') as 'warning' | 'success' | 'error' | 'neutral',
@@ -406,8 +498,12 @@ const detailRows = computed(() => {
       qtyIn: quantityIn,
       qtyOut: quantityOut,
       balance: readNumber(item, ['quantityAfter']),
-      rate: sales !== null ? (quantity ? Math.round((sales / quantity) * 100) / 100 : null) : isPurchase ? readNumber(item, ['unitCost']) : readNumber(item, ['unitCost']),
+      mrp: readNumber(item, ['mrp']),
+      rate: invoiceRate ?? (quantity ? Math.round((value / quantity) * 100) / 100 : null),
       value,
+      stockCost,
+      stockChange,
+      note,
       stockValue: readNumber(item, ['inventoryValueAfter']),
       profit: readNumber(item, ['profitOrLoss'])
     }
@@ -415,6 +511,116 @@ const detailRows = computed(() => {
   // The server returns newest first; keep ties in ledger order.
   const oldestFirst = [...list].reverse()
   return newestFirst.value ? list : oldestFirst
+})
+
+// ---- the document behind a transaction (invoice, credit note, purchase return), shown in a popup
+const docOpen = ref(false)
+const docLoading = ref(false)
+const docError = ref('')
+const doc = ref<ApiRecord | null>(null)
+const docKind = ref('')
+const docNumber = ref('')
+const docBarcode = ref('')
+const docPdfPath = ref('')
+const docPdfLoading = ref(false)
+const docTitle = computed(() => {
+  const kind = docKind.value === 'PurchaseInvoice' ? 'Purchase invoice' : docKind.value === 'PurchaseReturn' ? 'Purchase return' : 'Sale document'
+  return `${kind} ${docNumber.value}`.trim()
+})
+
+async function openDocument(row: { sourceId: string, documentKind: string, document: string, barcode: string }) {
+  if (!row.sourceId || !row.documentKind) return
+  docKind.value = row.documentKind
+  docNumber.value = row.document
+  docBarcode.value = row.barcode
+  docOpen.value = true
+  docLoading.value = true
+  docError.value = ''
+  doc.value = null
+  const paths = row.documentKind === 'PurchaseInvoice'
+    ? { data: `purchase/invoices/${row.sourceId}/receipt`, pdf: `purchase/invoices/${row.sourceId}/pdf` }
+    : row.documentKind === 'PurchaseReturn'
+      ? { data: `purchase/returns/${row.sourceId}`, pdf: `purchase/returns/${row.sourceId}/pdf` }
+      : { data: `billing/sales/${row.sourceId}/receipt`, pdf: `billing/sales/${row.sourceId}/pdf` }
+  docPdfPath.value = paths.pdf
+  try {
+    doc.value = await get<ApiRecord>(paths.data)
+  } catch (caught) {
+    docError.value = caught instanceof Error ? caught.message : 'Unable to load the document.'
+  } finally {
+    docLoading.value = false
+  }
+}
+
+async function openDocumentPdf() {
+  if (!docPdfPath.value) return
+  docPdfLoading.value = true
+  try {
+    await openBlob(docPdfPath.value)
+  } catch (caught) {
+    docError.value = caught instanceof Error ? caught.message : 'Unable to open the PDF.'
+  } finally {
+    docPdfLoading.value = false
+  }
+}
+
+const docHeader = computed(() => {
+  const source = doc.value
+  if (!source) return []
+  const party = readText(source, ['vendorName', 'customerName'], '')
+  const fields = [
+    { label: 'Number', value: readText(source, ['invoiceNumber', 'returnNumber'], docNumber.value) },
+    { label: 'Date', value: formatDate(source.onDate) },
+    { label: 'Store', value: readText(source, ['storeName'], '-') },
+    { label: docKind.value === 'SalesInvoice' ? 'Customer' : 'Vendor', value: party || '-' }
+  ]
+  if (docKind.value === 'PurchaseInvoice') {
+    fields.push({ label: 'Inward number', value: readText(source, ['inwardNumber'], '-') }, { label: 'Status', value: readText(source, ['invoiceStatus'], '-') })
+  } else if (docKind.value === 'PurchaseReturn') {
+    fields.push({ label: 'Against invoice', value: readText(source, ['originalInvoiceNumber'], '-') }, { label: 'Reason', value: readText(source, ['reason'], '-') })
+  } else {
+    fields.push({ label: 'Mobile', value: readText(source, ['customerMobileNumber'], '-') }, { label: 'Remarks', value: readText(source, ['remarks'], '-') })
+  }
+
+  return fields
+})
+
+const docLines = computed(() => toRows(doc.value?.items).map(item => {
+  const quantity = readNumber(item, ['quantity', 'returnedQuantity'])
+  const amount = readNumber(item, ['amount', 'returnAmount'])
+  return {
+    name: readText(item, ['productName']),
+    barcode: readText(item, ['barcode']),
+    quantity,
+    mrp: readNumber(item, ['mrp']),
+    rate: quantity ? Math.round((amount / quantity) * 100) / 100 : 0,
+    // Sale lines keep the discount per unit; purchases and purchase returns keep it as a line total.
+    discount: readNumber(item, ['discountAmount']) * (docKind.value === 'SalesInvoice' ? quantity : 1),
+    taxPercentage: readNumber(item, ['taxPercentage', 'taxRate']),
+    tax: readNumber(item, ['taxAmount']),
+    amount,
+    current: !!docBarcode.value && readText(item, ['barcode'], '') === docBarcode.value
+  }
+}))
+
+const docTotals = computed(() => {
+  const source = doc.value
+  if (!source) return []
+  if (docKind.value === 'PurchaseReturn') {
+    return [
+      { label: 'Taxable', value: readNumber(source, ['taxableAmount']) },
+      { label: 'GST', value: readNumber(source, ['taxAmount']) },
+      { label: 'Return amount', value: readNumber(source, ['returnAmount']) }
+    ]
+  }
+
+  return [
+    { label: 'Net', value: readNumber(source, ['netAmount']) },
+    { label: 'GST', value: readNumber(source, ['taxAmount']) },
+    ...(readNumber(source, ['freightAmount']) ? [{ label: 'Freight', value: readNumber(source, ['freightAmount']) }] : []),
+    { label: 'Bill amount', value: readNumber(source, ['billAmount']) },
+    { label: 'Paid', value: readNumber(source, ['paidAmount']) }
+  ]
 })
 
 async function openDetail(row: ListRow) {
@@ -461,9 +667,9 @@ function exportListCsv() {
 function exportDetailCsv() {
   downloadCsv(
     `Garmetix-Product-Transactions-${detailProduct.value?.barcode ?? 'export'}.csv`,
-    ['Date', 'Transaction', 'Document', 'In', 'Out', 'Balance', 'Rate', 'Value', 'Stock Value', 'Profit / Loss'],
-    detailRows.value.map(row => [row.date, row.label, row.document, String(row.qtyIn), String(row.qtyOut), String(row.balance),
-      row.rate === null ? '' : String(row.rate), String(row.value), String(row.stockValue), String(row.profit)])
+    ['Date', 'Transaction', 'Document', 'In', 'Out', 'Balance', 'MRP', 'Rate', 'Value', 'Cost/unit', 'Stock Change', 'Stock Value', 'Profit / Loss'],
+    detailRows.value.map(row => [row.date, row.label, row.document, String(row.qtyIn), String(row.qtyOut), String(row.balance), String(row.mrp),
+      row.rate === null ? '' : String(row.rate), String(row.value), String(row.stockCost), String(row.stockChange), String(row.stockValue), String(row.profit)])
   )
 }
 

@@ -87,7 +87,14 @@ public sealed record StockMovementHistoryRowDto(
     decimal AverageCostAfter,
     decimal InventoryValueBefore,
     decimal InventoryValueAfter,
-    string? Remarks);
+    string? Remarks,
+    decimal Mrp = 0,
+    decimal StockCost = 0,
+    decimal? InvoiceRate = null,
+    decimal InvoiceDiscountAmount = 0,
+    decimal InvoiceTaxAmount = 0,
+    decimal StockValueChange = 0,
+    string? DocumentKind = null);
 
 public sealed record ProductHistoryRowDto(
     Guid ProductId,
